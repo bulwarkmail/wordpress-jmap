@@ -3,7 +3,7 @@
  * Plugin Name: Bulwark JMAP Mail
  * Plugin URI: https://github.com/bulwark/bulwark-jmap-mail
  * Description: Replaces WordPress default mail sending with JMAP (RFC 8620/8621) protocol support. Send emails via any JMAP-compatible server.
- * Version: 1.0.0
+ * Version: 1.0.1
  * Author: Bulwark
  * Author URI: https://bulwark.dev
  * License: AGPL-3.0-or-later
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'BULWARK_JMAP_VERSION', '1.0.0' );
+define( 'BULWARK_JMAP_VERSION', '1.0.1' );
 define( 'BULWARK_JMAP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'BULWARK_JMAP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'BULWARK_JMAP_PLUGIN_BASENAME', plugin_basename( __FILE__ ) );
