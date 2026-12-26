@@ -42,6 +42,9 @@ A WordPress plugin that routes `wp_mail()` through the modern [JMAP protocol](ht
 3. Activate the plugin.
 4. Open **Settings → JMAP Mail**.
 
+Deleting the plugin in WordPress also removes its settings, the password
+included, and the mail log.
+
 ## Configuration
 
 1. Enter your JMAP server URL, username, and password. The password only
