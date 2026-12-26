@@ -29,6 +29,11 @@ class Bulwark_JMAP_Mailer {
 	 * @return bool|null
 	 */
 	public function send_via_jmap( $return, $atts ) {
+		// Another plugin already handled or stopped this mail.
+		if ( null !== $return ) {
+			return $return;
+		}
+
 		$to      = $atts['to'];
 		$subject = $atts['subject'];
 		$message = $atts['message'];
