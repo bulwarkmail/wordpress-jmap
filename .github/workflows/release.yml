@@ -22,7 +22,7 @@ jobs:
       attestations: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # WordPress reads the header, the plugin reports the constant; both
       # must match the tag or updates show the wrong version.
@@ -47,7 +47,7 @@ jobs:
           unzip -l "$ZIP"
 
       - name: Attest build provenance
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ env.ZIP }}
 
