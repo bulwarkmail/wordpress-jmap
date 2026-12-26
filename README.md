@@ -19,7 +19,7 @@ A WordPress plugin that routes `wp_mail()` through the modern [JMAP protocol](ht
 - Handles redirected discovery endpoints and normalizes advertised API URLs for reverse-proxy setups
 - Resolves the sender identity and Sent mailbox automatically
 - Supports HTML and plain-text messages with plain-text fallback
-- Supports CC, BCC, Reply-To, and file attachments
+- Supports CC, BCC, Reply-To, and file attachments (files on the server, up to 25 MB each)
 - Provides a dedicated **Test Recipient** field for admin test emails
 - Shows account, identity, capabilities, and warnings in the connection test UI
 - Includes a built-in mail log for recent sent and failed attempts
