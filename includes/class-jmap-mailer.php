@@ -237,21 +237,30 @@ class Bulwark_JMAP_Mailer {
 		$email_id = $email_create_responses[0][1]['created'][ $email_create_id ]['id'];
 		$log_entry['email_id'] = $email_id;
 
-		$submission_responses = $client->request( array(
-			array(
-				'EmailSubmission/set',
-				array(
-					'accountId' => $account_id,
-					'create'    => array(
-						'sub-1' => array(
-							'emailId'    => $email_id,
-							'identityId' => $identity_id,
-						),
-					),
+		$submission = array(
+			'accountId' => $account_id,
+			'create'    => array(
+				'sub-1' => array(
+					'emailId'    => $email_id,
+					'identityId' => $identity_id,
 				),
-				'0',
 			),
+		);
+		$keep_sent = ! empty( $this->options['keep_sent'] ) && ! $this->holds_account_link( $message );
+		if ( ! $keep_sent ) {
+			$submission['onSuccessDestroyEmail'] = array( '#sub-1' );
+		}
+
+		$submission_responses = $client->request( array(
+			array( 'EmailSubmission/set', $submission, '0' ),
 		) );
+
+		if ( ! $keep_sent && ( is_wp_error( $submission_responses ) || empty( $submission_responses[0][1]['created'] ) ) ) {
+			// Nothing was sent, so no copy should stay behind either.
+			$client->request( array(
+				array( 'Email/set', array( 'accountId' => $account_id, 'destroy' => array( $email_id ) ), '0' ),
+			) );
+		}
 
 		if ( is_wp_error( $submission_responses ) ) {
 			return $this->fail_send( $log_entry, $submission_responses->get_error_message() );
@@ -284,6 +293,22 @@ class Bulwark_JMAP_Mailer {
 		Bulwark_JMAP_Connection::set( $this->options['server_url'], 'error', '' );
 
 		return true;
+	}
+
+	/**
+	 * Whether a mail carries a link that resets a password or confirms a change
+	 * to an account. Such a mail is never kept in Sent.
+	 *
+	 * @param string $message Mail body.
+	 * @return bool
+	 */
+	private function holds_account_link( $message ) {
+		$text = html_entity_decode( (string) $message, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+
+		return (bool) preg_match(
+			'/[?&](action=(rp|resetpass)\b|confirm_key=|newuseremail=|adminhash=|key=[A-Za-z0-9]{20}\b)|(lost-password|show-reset-form)[^\s"\'<>]*[?&]key=/',
+			$text
+		);
 	}
 
 	/**

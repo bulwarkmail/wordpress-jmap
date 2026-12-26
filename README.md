@@ -15,6 +15,7 @@ A WordPress plugin that routes `wp_mail()` through the modern [JMAP protocol](ht
 ## Features
 
 - Sends WordPress mail through any compatible JMAP server
+- Keeps no copy in the Sent folder on a new install unless you turn on **Keep a copy in the Sent folder**; a site that used the plugin before keeps its copies until you turn that off. Mails with password reset or confirmation links are never kept
 - Discovers the JMAP session automatically via `.well-known/jmap`
 - Handles redirected discovery endpoints and normalizes advertised API URLs for reverse-proxy setups
 - Resolves the sender identity and Sent mailbox automatically
@@ -61,8 +62,8 @@ A WordPress plugin that routes `wp_mail()` through the modern [JMAP protocol](ht
 2. Discovers the JMAP session from `{server}/.well-known/jmap`.
 3. Normalizes the advertised JMAP API and upload URLs to the configured public origin when needed.
 4. Resolves the mail account, sender identity, and Sent mailbox.
-5. Creates the message via `Email/set`.
-6. Submits the created message via `EmailSubmission/set` using the returned email id.
+5. Creates the message in the Sent mailbox via `Email/set`.
+6. Submits it via `EmailSubmission/set` using the returned email id, and removes the copy afterwards unless this mail is to be kept.
 7. Records the result in the admin mail log.
 
 ## Admin tools
