@@ -53,6 +53,7 @@ class Bulwark_JMAP_Admin_Settings {
 			'from_name'  => __( 'From Name', 'bulwark-jmap-mail' ),
 			'from_email' => __( 'From Email', 'bulwark-jmap-mail' ),
 			'test_recipient' => __( 'Test Recipient', 'bulwark-jmap-mail' ),
+			'keep_sent'  => __( 'Sent mail', 'bulwark-jmap-mail' ),
 		);
 
 		foreach ( $fields as $key => $label ) {
@@ -70,6 +71,7 @@ class Bulwark_JMAP_Admin_Settings {
 		$sanitized = array();
 
 		$sanitized['enabled']    = ! empty( $input['enabled'] ) ? 1 : 0;
+		$sanitized['keep_sent']  = ! empty( $input['keep_sent'] ) ? 1 : 0;
 		$sanitized['server_url'] = esc_url_raw( trim( $input['server_url'] ?? '' ) );
 		$typed  = $sanitized['server_url'];
 		$secure = Bulwark_JMAP_Client::secure_server_url( $typed );
@@ -101,6 +103,8 @@ class Bulwark_JMAP_Admin_Settings {
 			$sanitized['password'] = $old['password'] ?? '';
 		}
 
+		Bulwark_JMAP_Connection::set( $sanitized['server_url'], 'sent_notice', false );
+
 		return $sanitized;
 	}
 
@@ -117,6 +121,12 @@ class Bulwark_JMAP_Admin_Settings {
 		$checked = $this->get_option( 'enabled' );
 		echo '<label><input type="checkbox" name="' . esc_attr( $this->option_name ) . '[enabled]" value="1" ' . checked( 1, $checked, false ) . ' /> '
 			. esc_html__( 'Route all WordPress emails through JMAP', 'bulwark-jmap-mail' ) . '</label>';
+	}
+
+	public function render_field_keep_sent() {
+		echo '<label><input type="checkbox" name="' . esc_attr( $this->option_name ) . '[keep_sent]" value="1" ' . checked( 1, $this->get_option( 'keep_sent' ), false ) . ' /> '
+			. esc_html__( 'Keep a copy in the Sent folder', 'bulwark-jmap-mail' ) . '</label>';
+		echo '<p class="description">' . esc_html__( 'Mails with password reset or confirmation links are never kept.', 'bulwark-jmap-mail' ) . '</p>';
 	}
 
 	public function render_field_server_url() {
@@ -298,6 +308,9 @@ class Bulwark_JMAP_Admin_Settings {
 				<div class="notice notice-success inline"><p><?php esc_html_e( 'Mail log cleared.', 'bulwark-jmap-mail' ); ?></p></div>
 			<?php endif; ?>
 			<?php $this->render_host_confirmation(); ?>
+			<?php if ( Bulwark_JMAP_Connection::get( $this->get_option( 'server_url' ) )['sent_notice'] ) : ?>
+				<div class="notice notice-info inline"><p><?php esc_html_e( 'This site keeps copies of sent mail as before, except mails with password reset or confirmation links. New installs keep none. You can turn the copies off below.', 'bulwark-jmap-mail' ); ?></p></div>
+			<?php endif; ?>
 			<form method="post" action="options.php">
 				<?php
 				settings_fields( 'bulwark_jmap_group' );
