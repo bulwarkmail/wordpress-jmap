@@ -19,6 +19,8 @@ class Bulwark_JMAP_Admin_Settings {
 		add_action( 'admin_init', array( $this, 'register_settings' ) );
 		add_action( 'wp_ajax_bulwark_jmap_test', array( $this, 'ajax_test_connection' ) );
 		add_action( 'admin_post_bulwark_jmap_clear_log', array( $this, 'clear_mail_log' ) );
+		add_action( 'admin_post_bulwark_jmap_confirm_host', array( $this, 'confirm_host' ) );
+		add_action( 'admin_notices', array( $this, 'render_send_error' ) );
 	}
 
 	public function add_settings_page() {
@@ -69,6 +71,23 @@ class Bulwark_JMAP_Admin_Settings {
 
 		$sanitized['enabled']    = ! empty( $input['enabled'] ) ? 1 : 0;
 		$sanitized['server_url'] = esc_url_raw( trim( $input['server_url'] ?? '' ) );
+		$typed  = $sanitized['server_url'];
+		$secure = Bulwark_JMAP_Client::secure_server_url( $typed );
+		if ( '' !== $typed && ! Bulwark_JMAP_Client::is_server_url( $secure ) ) {
+			add_settings_error( $this->option_name, 'jmap_url', __( 'The JMAP Server URL is not a valid web address, so mail cannot be sent.', 'bulwark-jmap-mail' ) );
+		} elseif ( 0 === stripos( $typed, 'http://' ) ) {
+			add_settings_error(
+				$this->option_name,
+				'jmap_http',
+				0 === stripos( $secure, 'https://' )
+					? __( 'The server URL starts with http://. The plugin connects with https:// so your password is not sent unencrypted.', 'bulwark-jmap-mail' )
+					: __( 'The server URL starts with http://, so your password travels unencrypted over your local network.', 'bulwark-jmap-mail' ),
+				'warning'
+			);
+		}
+		// A user name belongs in its own field, not in the address.
+		$sanitized['server_url'] = preg_replace( '#^(https?://)[^/?\#]*@#i', '$1', $typed );
+
 		$sanitized['username']   = sanitize_text_field( $input['username'] ?? '' );
 		$sanitized['from_name']  = sanitize_text_field( $input['from_name'] ?? '' );
 		$sanitized['from_email'] = sanitize_email( $input['from_email'] ?? '' );
@@ -212,6 +231,59 @@ class Bulwark_JMAP_Admin_Settings {
 		exit;
 	}
 
+	/**
+	 * Tell administrators that mail is not going out.
+	 */
+	public function render_send_error() {
+		$options = get_option( $this->option_name, array() );
+		if ( ! current_user_can( 'manage_options' ) || empty( $options['enabled'] ) || empty( $options['server_url'] ) ) {
+			return;
+		}
+
+		$state = Bulwark_JMAP_Connection::get( $options['server_url'] );
+		if ( '' === $state['error'] ) {
+			return;
+		}
+
+		echo '<div class="notice notice-error"><p>'
+			. esc_html( sprintf( __( 'JMAP Mail could not send: %s', 'bulwark-jmap-mail' ), $state['error'] ) )
+			. ' <a href="' . esc_url( admin_url( 'options-general.php?page=bulwark-jmap-mail' ) ) . '">' . esc_html__( 'Settings', 'bulwark-jmap-mail' ) . '</a></p></div>';
+	}
+
+	public function confirm_host() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'Permission denied.', 'bulwark-jmap-mail' ) );
+		}
+		check_admin_referer( 'bulwark_jmap_confirm_host' );
+
+		$options = get_option( $this->option_name, array() );
+		Bulwark_JMAP_Connection::confirm(
+			$options['server_url'] ?? '',
+			sanitize_text_field( wp_unslash( $_POST['host'] ?? '' ) )
+		);
+
+		wp_safe_redirect( admin_url( 'options-general.php?page=bulwark-jmap-mail' ) );
+		exit;
+	}
+
+	private function render_host_confirmation() {
+		$state = Bulwark_JMAP_Connection::get( $this->get_option( 'server_url' ) );
+		if ( '' === $state['pending'] ) {
+			return;
+		}
+		?>
+		<div class="notice notice-warning inline">
+			<p><?php echo esc_html( sprintf( __( 'Your mail server only answers on %s, which is not the address you entered. Mail cannot go out until you confirm it. Confirm it only if it is your mail server: your password is sent there.', 'bulwark-jmap-mail' ), $state['pending'] ) ); ?></p>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+				<input type="hidden" name="action" value="bulwark_jmap_confirm_host" />
+				<input type="hidden" name="host" value="<?php echo esc_attr( $state['pending'] ); ?>" />
+				<?php wp_nonce_field( 'bulwark_jmap_confirm_host' ); ?>
+				<p><?php submit_button( sprintf( __( 'Use %s', 'bulwark-jmap-mail' ), $state['pending'] ), 'primary', 'submit', false ); ?></p>
+			</form>
+		</div>
+		<?php
+	}
+
 	public function render_settings_page() {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return;
@@ -222,6 +294,7 @@ class Bulwark_JMAP_Admin_Settings {
 			<?php if ( isset( $_GET['bulwark_jmap_log_cleared'] ) ) : ?>
 				<div class="notice notice-success inline"><p><?php esc_html_e( 'Mail log cleared.', 'bulwark-jmap-mail' ); ?></p></div>
 			<?php endif; ?>
+			<?php $this->render_host_confirmation(); ?>
 			<form method="post" action="options.php">
 				<?php
 				settings_fields( 'bulwark_jmap_group' );
@@ -396,6 +469,8 @@ class Bulwark_JMAP_Admin_Settings {
 				'message' => $result->get_error_message(),
 			) );
 		}
+
+		Bulwark_JMAP_Connection::set( $options['server_url'], 'error', '' );
 
 		$test_type = isset( $_POST['test_type'] ) ? sanitize_text_field( $_POST['test_type'] ) : 'connection';
 
