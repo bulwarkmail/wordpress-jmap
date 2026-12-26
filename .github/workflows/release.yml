@@ -42,7 +42,7 @@ jobs:
       - name: Build zip
         run: |
           git archive --format=zip --prefix=bulwark-jmap-mail/ -o "$ZIP" HEAD \
-            bulwark-jmap-mail.php LICENSE README.md includes screenshots
+            bulwark-jmap-mail.php uninstall.php LICENSE README.md includes screenshots
           sha256sum "$ZIP" > "$ZIP.sha256"
           unzip -l "$ZIP"
 

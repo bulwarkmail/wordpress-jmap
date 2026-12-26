@@ -70,7 +70,7 @@ function bulwark_jmap_activate() {
 			'from_name'  => get_bloginfo( 'name' ),
 			'from_email' => get_bloginfo( 'admin_email' ),
 			'test_recipient' => get_bloginfo( 'admin_email' ),
-		) );
+		), '', false );
 	}
 }
 register_activation_hook( __FILE__, 'bulwark_jmap_activate' );
