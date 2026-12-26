@@ -204,6 +204,9 @@ class Bulwark_JMAP_Admin_Settings {
 								<?php if ( ! empty( $entry['email_id'] ) ) : ?>
 									<div><?php echo esc_html( sprintf( __( 'Email ID: %s', 'bulwark-jmap-mail' ), $entry['email_id'] ) ); ?></div>
 								<?php endif; ?>
+								<?php if ( ! empty( $entry['note'] ) ) : ?>
+									<div><?php echo esc_html( $entry['note'] ); ?></div>
+								<?php endif; ?>
 								<?php if ( ! empty( $entry['error'] ) ) : ?>
 									<div><?php echo esc_html( sprintf( __( 'Error: %s', 'bulwark-jmap-mail' ), $entry['error'] ) ); ?></div>
 								<?php endif; ?>

@@ -12,6 +12,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class Bulwark_JMAP_Mailer {
 
+	const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+
 	private $options;
 
 	public function __construct( $options ) {
@@ -32,6 +34,9 @@ class Bulwark_JMAP_Mailer {
 		$message = $atts['message'];
 		$headers = isset( $atts['headers'] ) ? $atts['headers'] : '';
 		$attachments = isset( $atts['attachments'] ) ? $atts['attachments'] : array();
+		if ( ! is_array( $attachments ) ) {
+			$attachments = array_filter( explode( "\n", str_replace( "\r\n", "\n", $attachments ) ) );
+		}
 
 		// Parse headers.
 		$parsed = $this->parse_headers( $headers );
@@ -84,15 +89,15 @@ class Bulwark_JMAP_Mailer {
 
 		// Upload attachments if any.
 		$jmap_attachments = array();
-		foreach ( $attachments as $attachment ) {
-			if ( ! is_string( $attachment ) || ! file_exists( $attachment ) ) {
+		$skipped = 0;
+		foreach ( $attachments as $filename => $attachment ) {
+			$file_data = $this->read_attachment( $attachment );
+			if ( null === $file_data ) {
+				++$skipped;
 				continue;
 			}
-			$file_data = file_get_contents( $attachment );
-			if ( false === $file_data ) {
-				continue;
-			}
-			$mime_type = wp_check_filetype( $attachment );
+			$name      = is_string( $filename ) && '' !== $filename ? $filename : basename( $attachment );
+			$mime_type = wp_check_filetype( $name );
 			$type = ! empty( $mime_type['type'] ) ? $mime_type['type'] : 'application/octet-stream';
 
 			$blob_id = $client->upload_blob( $file_data, $type );
@@ -103,8 +108,16 @@ class Bulwark_JMAP_Mailer {
 			$jmap_attachments[] = array(
 				'blobId'      => $blob_id,
 				'type'        => $type,
-				'name'        => basename( $attachment ),
+				'name'        => $name,
 				'disposition' => 'attachment',
+			);
+		}
+
+		if ( $skipped ) {
+			$log_entry['note'] = sprintf(
+				/* translators: %d: number of attachments */
+				__( 'Attachments left out because they are not readable files of at most 25 MB: %d', 'bulwark-jmap-mail' ),
+				$skipped
 			);
 		}
 
@@ -230,6 +243,28 @@ class Bulwark_JMAP_Mailer {
 		Bulwark_JMAP_Connection::set( $this->options['server_url'], 'error', '' );
 
 		return true;
+	}
+
+	/**
+	 * The content of an attachment, or null if it may not be sent: only a
+	 * regular file on this server, never a stream wrapper or a URL.
+	 *
+	 * @param mixed $path Attachment path.
+	 * @return string|null
+	 */
+	private function read_attachment( $path ) {
+		if ( ! is_string( $path ) || false !== strpos( $path, '://' ) || false !== strpos( $path, "\0" ) ) {
+			return null;
+		}
+
+		$real = realpath( $path );
+		if ( false === $real || ! is_file( $real ) || ! is_readable( $real ) ) {
+			return null;
+		}
+
+		$data = file_get_contents( $real, false, null, 0, self::MAX_ATTACHMENT_BYTES + 1 );
+
+		return false === $data || strlen( $data ) > self::MAX_ATTACHMENT_BYTES ? null : $data;
 	}
 
 	/**

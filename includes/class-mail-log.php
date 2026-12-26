@@ -31,6 +31,7 @@ class Bulwark_JMAP_Mail_Log {
 			'from'             => sanitize_email( $entry['from'] ?? '' ),
 			'subject'          => sanitize_text_field( wp_strip_all_tags( $entry['subject'] ?? '' ) ),
 			'error'            => sanitize_text_field( $entry['error'] ?? '' ),
+			'note'             => sanitize_text_field( $entry['note'] ?? '' ),
 			'attachment_count' => isset( $entry['attachment_count'] ) ? max( 0, (int) $entry['attachment_count'] ) : 0,
 			'account_id'       => sanitize_text_field( $entry['account_id'] ?? '' ),
 			'identity_id'      => sanitize_text_field( $entry['identity_id'] ?? '' ),
