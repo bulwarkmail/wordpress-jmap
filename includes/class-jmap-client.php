@@ -20,12 +20,151 @@ class Bulwark_JMAP_Client {
 	private $account_id;
 	private $upload_url;
 	private $session;
+	private $session_url;
+	private $upload_fallback;
 
 	public function __construct( $server_url, $username, $password ) {
-		$this->server_url = rtrim( $server_url, '/' );
+		$this->server_url = self::secure_server_url( rtrim( $server_url, '/' ) );
 		$this->username   = $username;
 		$this->password   = $password;
 		$this->auth_header = 'Basic ' . base64_encode( $username . ':' . $password );
+	}
+
+	/**
+	 * The address the plugin connects to. A user name in it is dropped, and
+	 * plain http stays only for this machine and the local network; anything
+	 * else is reached over https.
+	 *
+	 * @param string $url Configured server URL.
+	 * @return string
+	 */
+	public static function secure_server_url( $url ) {
+		$url   = preg_replace( '#^(https?://)[^/?\#]*@#i', '$1', $url );
+		$parts = self::split_url( $url );
+		if ( ! $parts || 'http' !== $parts['scheme'] || self::is_local_host( $parts['host'] ) ) {
+			return $url;
+		}
+
+		return preg_replace( '#^http:#i', 'https:', $url );
+	}
+
+	/**
+	 * Whether the plugin can connect to an address at all.
+	 *
+	 * @param string $url Server URL.
+	 * @return bool
+	 */
+	public static function is_server_url( $url ) {
+		return null !== self::split_url( $url );
+	}
+
+	private static function is_local_host( $host ) {
+		$ip = trim( $host, '[]' );
+		if ( filter_var( $ip, FILTER_VALIDATE_IP ) ) {
+			return ! filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE );
+		}
+
+		// Single names such as a Docker service, and names reserved for local use.
+		return (bool) preg_match( '/^[a-z][a-z0-9_-]*$|\.(localhost|local|internal|home\.arpa)$/', $host );
+	}
+
+	/**
+	 * Split an http(s) URL. Null for anything else, including one that carries
+	 * its own user name or a host with unusual characters.
+	 *
+	 * @param string $url URL.
+	 * @return array|null
+	 */
+	private static function split_url( $url ) {
+		$parts = wp_parse_url( $url );
+		if ( empty( $parts['scheme'] ) || empty( $parts['host'] ) || isset( $parts['user'] ) || isset( $parts['pass'] ) ) {
+			return null;
+		}
+
+		$scheme = strtolower( $parts['scheme'] );
+		$host   = self::ascii_host( $parts['host'] );
+		if ( ! in_array( $scheme, array( 'http', 'https' ), true ) || ! preg_match( '/^([a-z0-9._-]+|\[[0-9a-f:.]+\])$/', $host ) ) {
+			return null;
+		}
+
+		return array(
+			'scheme' => $scheme,
+			'host'   => $host,
+			'port'   => isset( $parts['port'] ) ? (int) $parts['port'] : ( 'https' === $scheme ? 443 : 80 ),
+			'path'   => ( isset( $parts['path'] ) ? $parts['path'] : '' )
+				. ( isset( $parts['query'] ) ? '?' . $parts['query'] : '' ),
+		);
+	}
+
+	/**
+	 * A host name in lower case, one with special characters in punycode.
+	 *
+	 * @param string $host Host name.
+	 * @return string Empty if it can't be converted.
+	 */
+	private static function ascii_host( $host ) {
+		if ( ! preg_match( '/[^\x00-\x7f]/', $host ) ) {
+			return strtolower( $host );
+		}
+
+		$host = function_exists( 'mb_strtolower' ) ? mb_strtolower( $host, 'UTF-8' ) : $host;
+		if ( function_exists( 'idn_to_ascii' ) ) {
+			return (string) idn_to_ascii( $host, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46 );
+		}
+
+		// WordPress ships an encoder for servers without the intl extension.
+		foreach ( array( 'WpOrg\\Requests\\IdnaEncoder', 'Requests_IDNAEncoder' ) as $encoder ) {
+			if ( class_exists( $encoder ) ) {
+				try {
+					return strtolower( $encoder::encode( $host ) );
+				} catch ( Exception $e ) {
+					return '';
+				}
+			}
+		}
+
+		return '';
+	}
+
+	private static function join_url( $parts ) {
+		$default = 'https' === $parts['scheme'] ? 443 : 80;
+
+		return $parts['scheme'] . '://' . $parts['host']
+			. ( $default === $parts['port'] ? '' : ':' . $parts['port'] )
+			. $parts['path'];
+	}
+
+	private static function shown_address( $url ) {
+		$parts = wp_parse_url( $url );
+
+		return esc_url_raw(
+			( isset( $parts['scheme'] ) ? $parts['scheme'] . '://' : '' ) . ( isset( $parts['host'] ) ? $parts['host'] : '?' )
+			. ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' )
+		);
+	}
+
+	private function refused_address( $url ) {
+		return new WP_Error(
+			'jmap_foreign_address',
+			sprintf(
+				/* translators: %s: address the server pointed to */
+				__( 'The server points to %s, which is not reached over https, so your password was not sent there. Set up the mail server to name an https address.', 'bulwark-jmap-mail' ),
+				self::shown_address( $url )
+			)
+		);
+	}
+
+	private function unconfirmed_host( $host ) {
+		Bulwark_JMAP_Connection::set( $this->server_url, 'pending', $host );
+
+		return new WP_Error(
+			'jmap_unconfirmed_host',
+			sprintf(
+				/* translators: %s: host name */
+				__( 'Your mail server only answers on %s, which is not the address you entered. To send your password there, confirm it on the JMAP Mail settings page.', 'bulwark-jmap-mail' ),
+				$host
+			)
+		);
 	}
 
 	/**
@@ -34,6 +173,13 @@ class Bulwark_JMAP_Client {
 	 * @return true|WP_Error
 	 */
 	public function discover_session() {
+		if ( ! self::is_server_url( $this->server_url ) ) {
+			return new WP_Error(
+				'jmap_server_url',
+				__( 'The JMAP Server URL is not a valid web address.', 'bulwark-jmap-mail' )
+			);
+		}
+
 		$session_url = $this->server_url . '/.well-known/jmap';
 		$response    = $this->request_session_document( $session_url );
 
@@ -70,9 +216,9 @@ class Bulwark_JMAP_Client {
 			);
 		}
 
-		$this->session['apiUrl'] = $this->normalize_public_endpoint_url( $this->session['apiUrl'] );
-		if ( isset( $this->session['uploadUrl'] ) ) {
-			$this->session['uploadUrl'] = $this->normalize_public_endpoint_url( $this->session['uploadUrl'] );
+		$resolved = $this->session_endpoints();
+		if ( is_wp_error( $resolved ) ) {
+			return $resolved;
 		}
 
 		$this->api_url    = $this->session['apiUrl'];
@@ -87,6 +233,10 @@ class Bulwark_JMAP_Client {
 				__( 'No primary mail account found in JMAP session', 'bulwark-jmap-mail' )
 			);
 		}
+
+		// Hosts are taken over only until the first session that works.
+		Bulwark_JMAP_Connection::set( $this->server_url, 'adopt', false );
+		Bulwark_JMAP_Connection::set( $this->server_url, 'pending', '' );
 
 		return true;
 	}
@@ -133,11 +283,15 @@ class Bulwark_JMAP_Client {
 				);
 			}
 
-			return $this->request_session_document(
-				$this->resolve_redirect_url( $session_url, $location ),
-				$redirects - 1
-			);
+			$target = $this->redirect_target( $session_url, $location );
+			if ( is_wp_error( $target ) ) {
+				return $target;
+			}
+
+			return $this->request_session_document( $target, $redirects - 1 );
 		}
+
+		$this->session_url = $session_url;
 
 		return $response;
 	}
@@ -179,42 +333,143 @@ class Bulwark_JMAP_Client {
 	}
 
 	/**
-	 * Normalize JMAP endpoint URLs to the configured public origin.
+	 * A redirect never leads to plain http, other than on the local address the
+	 * administrator entered with it. Another host needs a confirmation.
 	 *
-	 * Some servers advertise internal HTTP endpoints in the session document
-	 * even when the public server URL is HTTPS behind a reverse proxy.
-	 *
-	 * @param string $url Endpoint URL from the session document.
-	 * @return string
+	 * @param string $request_url URL that was redirected.
+	 * @param string $location    Location header.
+	 * @return string|WP_Error
 	 */
-	private function normalize_public_endpoint_url( $url ) {
-		$public_parts = wp_parse_url( $this->server_url );
-		$target_parts = wp_parse_url( $url );
+	private function redirect_target( $request_url, $location ) {
+		$url    = $this->resolve_redirect_url( $request_url, $location );
+		$from   = self::split_url( $request_url );
+		$target = self::split_url( $url );
 
-		if ( empty( $public_parts['scheme'] ) || empty( $public_parts['host'] ) || empty( $target_parts['host'] ) ) {
-			return $url;
+		if ( ! $from || ! $target ) {
+			return $this->refused_address( $url );
 		}
 
-		if ( strtolower( $public_parts['host'] ) !== strtolower( $target_parts['host'] ) ) {
-			return $url;
+		$same_origin = $from['scheme'] === $target['scheme'] && $from['host'] === $target['host'] && $from['port'] === $target['port'];
+		if ( 'https' !== $target['scheme'] && ! $same_origin ) {
+			return $this->refused_address( $url );
 		}
 
-		$normalized = $public_parts['scheme'] . '://' . $public_parts['host'];
-		if ( ! empty( $public_parts['port'] ) ) {
-			$normalized .= ':' . $public_parts['port'];
+		if ( $from['host'] !== $target['host'] && ! $this->may_use( $target['host'] ) ) {
+			return $this->unconfirmed_host( $target['host'] );
 		}
 
-		$normalized .= isset( $target_parts['path'] ) ? $target_parts['path'] : '';
+		return self::join_url( $target );
+	}
 
-		if ( isset( $target_parts['query'] ) ) {
-			$normalized .= '?' . $target_parts['query'];
+	private function may_use( $host ) {
+		$configured = self::split_url( $this->server_url );
+
+		return $host === $configured['host'] || Bulwark_JMAP_Connection::may_use( $this->server_url, $host );
+	}
+
+	/**
+	 * Settle where API calls and uploads go. The configured address is used
+	 * wherever it answers, which covers Docker names and reverse proxies where
+	 * the server names itself differently.
+	 *
+	 * @return true|WP_Error
+	 */
+	private function session_endpoints() {
+		$api = $this->read_endpoint( $this->session['apiUrl'] );
+		if ( is_wp_error( $api ) ) {
+			return $api;
 		}
 
-		if ( isset( $target_parts['fragment'] ) ) {
-			$normalized .= '#' . $target_parts['fragment'];
+		$named = null;
+		if ( $api['foreign'] && ! $this->answers( $api['typed'] ) ) {
+			if ( 'https' !== $api['scheme'] ) {
+				return $this->refused_address( $api['named'] );
+			}
+			if ( ! $this->may_use( $api['host'] ) ) {
+				return $this->unconfirmed_host( $api['host'] );
+			}
+			$named = $api['host'];
+		}
+		$this->session['apiUrl'] = $named ? $api['named'] : $api['typed'];
+
+		if ( ! isset( $this->session['uploadUrl'] ) ) {
+			return true;
 		}
 
-		return $normalized;
+		$upload = $this->read_endpoint( $this->session['uploadUrl'] );
+		if ( is_wp_error( $upload ) ) {
+			return $upload;
+		}
+
+		// An upload host of its own, or the host the API is reached on.
+		$use_named = $upload['foreign']
+			&& 'https' === $upload['scheme']
+			&& ( $named || $upload['host'] !== $api['host'] )
+			&& $this->may_use( $upload['host'] );
+
+		$this->session['uploadUrl'] = $use_named ? $upload['named'] : $upload['typed'];
+		$this->upload_fallback      = $upload['foreign'] && ! $use_named && 'https' === $upload['scheme'] ? $upload['host'] : null;
+
+		return true;
+	}
+
+	/**
+	 * An address from the session document: as the server named it, and the
+	 * same path on the configured address.
+	 *
+	 * @param string $url API or upload URL.
+	 * @return array|WP_Error
+	 */
+	private function read_endpoint( $url ) {
+		if ( 0 === strpos( $url, '/' ) && 0 !== strpos( $url, '//' ) ) {
+			$session         = self::split_url( $this->session_url );
+			$session['path'] = $url;
+			$url             = self::join_url( $session );
+		}
+
+		$target = self::split_url( $url );
+		$typed  = self::split_url( $this->server_url );
+		if ( ! $target ) {
+			return $this->refused_address( $url );
+		}
+		$typed['path'] = $target['path'];
+
+		return array(
+			'scheme'  => $target['scheme'],
+			'host'    => $target['host'],
+			'foreign' => $target['host'] !== $typed['host'],
+			'named'   => self::join_url( $target ),
+			'typed'   => self::join_url( $typed ),
+		);
+	}
+
+	/**
+	 * Whether a JMAP API answers at an address.
+	 *
+	 * @param string $url API URL.
+	 * @return bool
+	 */
+	private function answers( $url ) {
+		$response = wp_remote_post( $url, array(
+			'headers'     => array(
+				'Authorization' => $this->auth_header,
+				'Content-Type'  => 'application/json',
+				'Accept'        => 'application/json',
+			),
+			'body'        => '{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Core/echo",{},"0"]]}',
+			'data_format' => 'body',
+			'httpversion' => '1.1',
+			'timeout'     => 10,
+			'redirection' => 0,
+		) );
+
+		if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
+			return false;
+		}
+
+		$body = json_decode( wp_remote_retrieve_body( $response ), true );
+
+		return isset( $body['methodResponses'][0][0] ) && 'Core/echo' === $body['methodResponses'][0][0];
 	}
 
 	/**
@@ -255,6 +510,7 @@ class Bulwark_JMAP_Client {
 			'data_format' => 'body',
 			'httpversion' => '1.1',
 			'timeout'     => 30,
+			'redirection' => 0,
 		) );
 
 		if ( is_wp_error( $response ) ) {
@@ -326,6 +582,7 @@ class Bulwark_JMAP_Client {
 			'data_format' => 'body',
 			'httpversion' => '1.1',
 			'timeout'     => 60,
+			'redirection' => 0,
 		) );
 
 		if ( is_wp_error( $response ) ) {
@@ -334,6 +591,11 @@ class Bulwark_JMAP_Client {
 
 		$code = wp_remote_retrieve_response_code( $response );
 		if ( $code < 200 || $code >= 300 ) {
+			// The configured address takes no uploads, only the named host would.
+			if ( 404 === $code && $this->upload_fallback ) {
+				return $this->unconfirmed_host( $this->upload_fallback );
+			}
+
 			return new WP_Error(
 				'jmap_upload_error',
 				sprintf(

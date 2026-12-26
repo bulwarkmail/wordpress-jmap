@@ -51,7 +51,7 @@ class Bulwark_JMAP_Mailer {
 		$log_entry = $this->build_log_entry( $from_email, $to_addresses, $subject, $attachments );
 
 		if ( empty( $to_addresses ) ) {
-			return $this->fail_send( $log_entry, __( 'No recipient email address provided.', 'bulwark-jmap-mail' ) );
+			return $this->fail_send( $log_entry, __( 'No recipient email address provided.', 'bulwark-jmap-mail' ), false );
 		}
 
 		// Build the JMAP client.
@@ -227,6 +227,7 @@ class Bulwark_JMAP_Mailer {
 		}
 
 		Bulwark_JMAP_Mail_Log::add( array_merge( $log_entry, array( 'status' => 'sent' ) ) );
+		Bulwark_JMAP_Connection::set( $this->options['server_url'], 'error', '' );
 
 		return true;
 	}
@@ -254,9 +255,15 @@ class Bulwark_JMAP_Mailer {
 	 *
 	 * @param array  $log_entry Log entry context.
 	 * @param string $message   Failure message.
+	 * @param bool   $notify    Whether to tell the administrator: false for a
+	 *                          fault of this one mail.
 	 * @return bool
 	 */
-	private function fail_send( $log_entry, $message ) {
+	private function fail_send( $log_entry, $message, $notify = true ) {
+		if ( $notify ) {
+			Bulwark_JMAP_Connection::set( $this->options['server_url'], 'error', $message );
+		}
+
 		Bulwark_JMAP_Mail_Log::add( array_merge( $log_entry, array(
 			'status' => 'failed',
 			'error'  => $message,

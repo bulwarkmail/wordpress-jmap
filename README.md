@@ -42,7 +42,12 @@ A WordPress plugin that routes `wp_mail()` through the modern [JMAP protocol](ht
 
 ## Configuration
 
-1. Enter your JMAP server URL, username, and password.
+1. Enter your JMAP server URL, username, and password. The password only
+   travels over `https://`; plain `http://` is used only for `localhost`,
+   private addresses and local names you enter that way. If the server names
+   another host in its session, the plugin keeps using the address you entered.
+   If only the other host answers, run the connection test and confirm that host
+   on the settings page.
 2. Set **From Name** and **From Email**.
 3. Optionally set **Test Recipient** for the **Send Test Email** button.
 4. Enable the plugin and save.

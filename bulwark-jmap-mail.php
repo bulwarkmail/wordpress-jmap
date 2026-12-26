@@ -23,6 +23,7 @@ define( 'BULWARK_JMAP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'BULWARK_JMAP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'BULWARK_JMAP_PLUGIN_BASENAME', plugin_basename( __FILE__ ) );
 
+require_once BULWARK_JMAP_PLUGIN_DIR . 'includes/class-connection.php';
 require_once BULWARK_JMAP_PLUGIN_DIR . 'includes/class-jmap-client.php';
 require_once BULWARK_JMAP_PLUGIN_DIR . 'includes/class-mail-log.php';
 require_once BULWARK_JMAP_PLUGIN_DIR . 'includes/class-jmap-mailer.php';
@@ -32,6 +33,8 @@ require_once BULWARK_JMAP_PLUGIN_DIR . 'includes/class-admin-settings.php';
  * Initialize the plugin.
  */
 function bulwark_jmap_init() {
+	Bulwark_JMAP_Connection::init();
+
 	if ( is_admin() ) {
 		new Bulwark_JMAP_Admin_Settings();
 	}
