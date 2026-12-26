@@ -18,6 +18,7 @@ A WordPress plugin that routes `wp_mail()` through the modern [JMAP protocol](ht
 - Discovers the JMAP session automatically via `.well-known/jmap`
 - Handles redirected discovery endpoints and normalizes advertised API URLs for reverse-proxy setups
 - Resolves the sender identity and Sent mailbox automatically
+- Sends from your **From Email** when a plugin asks for a sender the account doesn't have, keeps that address as Reply-To and notes it in the mail log
 - Supports HTML and plain-text messages with plain-text fallback
 - Supports CC, BCC, Reply-To, and file attachments (files on the server, up to 25 MB each)
 - Provides a dedicated **Test Recipient** field for admin test emails

@@ -49,14 +49,23 @@ class Bulwark_JMAP_Mailer {
 		$content_type = $parsed['content_type'];
 
 		// Normalize recipients.
-		$to_addresses  = $this->normalize_addresses( $to );
-		$cc_addresses  = $this->normalize_addresses( $cc );
-		$bcc_addresses = $this->normalize_addresses( $bcc );
-		$reply_to_addresses = $this->normalize_addresses( $reply_to );
-		$log_entry = $this->build_log_entry( $from_email, $to_addresses, $subject, $attachments );
+		$invalid       = 0;
+		$to_addresses  = $this->valid_addresses( $to, $invalid );
+		$cc_addresses  = $this->valid_addresses( $cc, $invalid );
+		$bcc_addresses = $this->valid_addresses( $bcc, $invalid );
+		$reply_to_addresses = $this->valid_addresses( $reply_to, $invalid );
+		$subject    = $this->one_line( $subject );
+		$from_name  = $this->one_line( $from_name );
+		$from_email = $this->one_line( $from_email );
+		$log_entry  = $this->build_log_entry( $from_email, array_column( $to_addresses, 'email' ), $subject, $attachments );
+		$notes      = array();
+		if ( $invalid ) {
+			/* translators: %d: number of addresses */
+			$notes[] = sprintf( __( 'Invalid addresses left out: %d.', 'bulwark-jmap-mail' ), $invalid );
+		}
 
 		if ( empty( $to_addresses ) ) {
-			return $this->fail_send( $log_entry, __( 'No recipient email address provided.', 'bulwark-jmap-mail' ), false );
+			return $this->fail_send( $log_entry, __( 'No valid recipient email address provided.', 'bulwark-jmap-mail' ), false );
 		}
 
 		// Build the JMAP client.
@@ -71,11 +80,36 @@ class Bulwark_JMAP_Mailer {
 			return $this->fail_send( $log_entry, $session_result->get_error_message() );
 		}
 
-		// Get identity.
-		$identity_id = $client->get_identity_id( $from_email );
-		if ( is_wp_error( $identity_id ) ) {
-			return $this->fail_send( $log_entry, $identity_id->get_error_message() );
+		$identities = $client->get_identities();
+		if ( is_wp_error( $identities ) ) {
+			return $this->fail_send( $log_entry, $identities->get_error_message() );
 		}
+
+		// A sender the account doesn't have is replaced and reported, never a
+		// reason to lose the mail: password resets may carry any From.
+		$configured = $this->one_line( $this->options['from_email'] );
+		$valid      = (bool) is_email( $from_email );
+		// An invalid address must not pass as part of a `*@domain` identity.
+		$identity   = $valid ? Bulwark_JMAP_Client::find_identity( $identities, $from_email ) : null;
+		if ( ! $identity && ( ! $valid || 0 !== strcasecmp( $from_email, $configured ) ) ) {
+			$wanted     = $from_email;
+			$from_email = is_email( $configured ) ? $configured : $identities[0]['email'];
+			$identity   = Bulwark_JMAP_Client::find_identity( $identities, $from_email );
+			/* translators: 1: requested sender, 2: sender used */
+			$notes[] = sprintf( __( '%1$s is not an address of the account, so the mail was sent from %2$s.', 'bulwark-jmap-mail' ), $wanted, $from_email );
+
+			// Answers still reach the wanted sender. WordPress's own default has no mailbox.
+			if ( ! $reply_to_addresses && is_email( $wanted ) && 0 !== strcasecmp( $wanted, $this->default_sender() ) ) {
+				$reply_to_addresses = array( array( 'email' => $wanted ) );
+			}
+		}
+		if ( ! $identity ) {
+			$identity = $identities[0];
+			/* translators: %s: sender address */
+			$notes[] = sprintf( __( 'The account has no identity for %s.', 'bulwark-jmap-mail' ), $from_email );
+		}
+		$identity_id              = $identity['id'];
+		$log_entry['from']        = $from_email;
 		$log_entry['identity_id'] = $identity_id;
 
 		$account_id = $client->get_account_id();
@@ -96,7 +130,7 @@ class Bulwark_JMAP_Mailer {
 				++$skipped;
 				continue;
 			}
-			$name      = is_string( $filename ) && '' !== $filename ? $filename : basename( $attachment );
+			$name      = $this->one_line( is_string( $filename ) && '' !== $filename ? $filename : basename( $attachment ) );
 			$mime_type = wp_check_filetype( $name );
 			$type = ! empty( $mime_type['type'] ) ? $mime_type['type'] : 'application/octet-stream';
 
@@ -114,12 +148,14 @@ class Bulwark_JMAP_Mailer {
 		}
 
 		if ( $skipped ) {
-			$log_entry['note'] = sprintf(
+			$notes[] = sprintf(
 				/* translators: %d: number of attachments */
 				__( 'Attachments left out because they are not readable files of at most 25 MB: %d', 'bulwark-jmap-mail' ),
 				$skipped
 			);
 		}
+
+		$log_entry['note'] = implode( ' ', $notes );
 
 		// Build the email object.
 		$email_create_id = 'wp-' . wp_generate_password( 12, false );
@@ -127,20 +163,20 @@ class Bulwark_JMAP_Mailer {
 
 		$email_object = array(
 			'from'       => array( array( 'name' => $from_name, 'email' => $from_email ) ),
-			'to'         => $this->format_jmap_addresses( $to_addresses ),
+			'to'         => $to_addresses,
 			'subject'    => $subject,
 			'keywords'   => array( '$seen' => true ),
 			'mailboxIds' => array( $sent_mailbox_id => true ),
 		);
 
 		if ( ! empty( $cc_addresses ) ) {
-			$email_object['cc'] = $this->format_jmap_addresses( $cc_addresses );
+			$email_object['cc'] = $cc_addresses;
 		}
 		if ( ! empty( $bcc_addresses ) ) {
-			$email_object['bcc'] = $this->format_jmap_addresses( $bcc_addresses );
+			$email_object['bcc'] = $bcc_addresses;
 		}
 		if ( ! empty( $reply_to_addresses ) ) {
-			$email_object['replyTo'] = $this->format_jmap_addresses( $reply_to_addresses );
+			$email_object['replyTo'] = $reply_to_addresses;
 		}
 
 		if ( $is_html ) {
@@ -349,13 +385,13 @@ class Bulwark_JMAP_Mailer {
 					}
 					break;
 				case 'cc':
-					$result['cc'][] = $value;
+					$result['cc'] = array_merge( $result['cc'], explode( ',', $value ) );
 					break;
 				case 'bcc':
-					$result['bcc'][] = $value;
+					$result['bcc'] = array_merge( $result['bcc'], explode( ',', $value ) );
 					break;
 				case 'reply-to':
-					$result['reply_to'][] = $value;
+					$result['reply_to'] = array_merge( $result['reply_to'], explode( ',', $value ) );
 					break;
 				case 'content-type':
 					if ( false !== strpos( strtolower( $value ), 'text/html' ) ) {
@@ -369,40 +405,62 @@ class Bulwark_JMAP_Mailer {
 	}
 
 	/**
-	 * Normalize an address field into an array of email strings.
+	 * Text for a header: line breaks would start another one.
+	 *
+	 * @param string $text Header text.
+	 * @return string
 	 */
-	private function normalize_addresses( $addresses ) {
+	private function one_line( $text ) {
+		return trim( preg_replace( '/[\r\n\0]+/', ' ', (string) $text ) );
+	}
+
+	/**
+	 * The sender wp_mail() uses when none is given.
+	 *
+	 * @return string
+	 */
+	private function default_sender() {
+		$host = (string) wp_parse_url( network_home_url(), PHP_URL_HOST );
+
+		return 'wordpress@' . preg_replace( '/^www\./', '', $host );
+	}
+
+	/**
+	 * Convert an address field to JMAP EmailAddress objects, leaving out what
+	 * is not an email address.
+	 *
+	 * @param string|array $addresses Comma separated string or list.
+	 * @param int          $invalid   Counts what was left out.
+	 * @return array
+	 */
+	private function valid_addresses( $addresses, &$invalid ) {
 		if ( empty( $addresses ) ) {
 			return array();
 		}
 		if ( is_string( $addresses ) ) {
-			$addresses = array_map( 'trim', explode( ',', $addresses ) );
+			$addresses = explode( ',', $addresses );
 		}
-		$result = array();
-		foreach ( $addresses as $addr ) {
-			$addr = trim( $addr );
-			if ( ! empty( $addr ) ) {
-				$result[] = $addr;
-			}
-		}
-		return $result;
-	}
 
-	/**
-	 * Convert address strings to JMAP EmailAddress objects.
-	 */
-	private function format_jmap_addresses( $addresses ) {
 		$result = array();
 		foreach ( $addresses as $addr ) {
-			if ( preg_match( '/(.*)<(.+)>/', $addr, $matches ) ) {
-				$result[] = array(
-					'name'  => trim( $matches[1], ' "' ),
-					'email' => trim( $matches[2] ),
-				);
-			} else {
-				$result[] = array( 'email' => trim( $addr ) );
+			$addr = trim( (string) $addr );
+			if ( '' === $addr ) {
+				continue;
 			}
+
+			$name = '';
+			if ( preg_match( '/(.*)<(.+)>/s', $addr, $matches ) ) {
+				$name = $this->one_line( trim( $matches[1], ' "' ) );
+				$addr = trim( $matches[2] );
+			}
+			if ( ! is_email( $addr ) ) {
+				++$invalid;
+				continue;
+			}
+
+			$result[] = '' === $name ? array( 'email' => $addr ) : array( 'name' => $name, 'email' => $addr );
 		}
+
 		return $result;
 	}
 }

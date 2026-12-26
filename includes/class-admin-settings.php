@@ -529,7 +529,16 @@ class Bulwark_JMAP_Admin_Settings {
 				$warnings[] = __( 'Server does not advertise urn:ietf:params:jmap:submission capability. Email sending may not work.', 'bulwark-jmap-mail' );
 			}
 
-			$identity_result = $client->get_identity( $options['from_email'] ?? '' );
+			$from_email      = $options['from_email'] ?? '';
+			$identity_result = $client->get_identities();
+			if ( ! is_wp_error( $identity_result ) ) {
+				$match = Bulwark_JMAP_Client::find_identity( $identity_result, $from_email );
+				if ( ! $match ) {
+					/* translators: %s: From Email setting */
+					$warnings[] = sprintf( __( 'The account has no identity for the From Email %s. Mail may be refused or rejected by recipients.', 'bulwark-jmap-mail' ), $from_email );
+				}
+				$identity_result = $match ? $match : $identity_result[0];
+			}
 			if ( is_wp_error( $identity_result ) ) {
 				$warnings[] = $identity_result->get_error_message();
 			} else {
