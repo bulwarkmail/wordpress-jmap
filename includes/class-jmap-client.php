@@ -619,12 +619,11 @@ class Bulwark_JMAP_Client {
 	}
 
 	/**
-	 * Resolve the sender's JMAP Identity.
+	 * The sending identities of the account.
 	 *
-	 * @param string $from_email The from email to match.
-	 * @return array|WP_Error Identity array or error.
+	 * @return array|WP_Error
 	 */
-	public function get_identity( $from_email ) {
+	public function get_identities() {
 		$responses = $this->request( array(
 			array( 'Identity/get', array( 'accountId' => $this->account_id ), '0' ),
 		) );
@@ -633,47 +632,36 @@ class Bulwark_JMAP_Client {
 			return $responses;
 		}
 
-		if ( empty( $responses[0][1]['list'] ) ) {
+		if ( empty( $responses[0][1]['list'][0]['id'] ) ) {
 			return new WP_Error(
 				'jmap_no_identities',
 				__( 'No sending identities found on the JMAP server', 'bulwark-jmap-mail' )
 			);
 		}
 
-		$identities = $responses[0][1]['list'];
-
-		// Try to match the from_email.
-		foreach ( $identities as $identity ) {
-			if ( isset( $identity['email'] ) && strtolower( $identity['email'] ) === strtolower( $from_email ) ) {
-				return $identity;
-			}
-		}
-
-		// Fallback to first identity.
-		return $identities[0];
+		return $responses[0][1]['list'];
 	}
 
 	/**
-	 * Resolve the sender's JMAP Identity ID.
+	 * The identity that may send as an address. An identity for `*@domain`
+	 * covers the whole domain.
 	 *
-	 * @param string $from_email The from email to match.
-	 * @return string|WP_Error Identity ID or error.
+	 * @param array  $identities Identities of the account.
+	 * @param string $email      Sender address.
+	 * @return array|null
 	 */
-	public function get_identity_id( $from_email ) {
-		$identity = $this->get_identity( $from_email );
-
-		if ( is_wp_error( $identity ) ) {
-			return $identity;
+	public static function find_identity( $identities, $email ) {
+		$email    = strtolower( $email );
+		$wildcard = '*' . strstr( $email, '@' );
+		foreach ( array( $email, $wildcard ) as $wanted ) {
+			foreach ( $identities as $identity ) {
+				if ( isset( $identity['email'], $identity['id'] ) && strtolower( $identity['email'] ) === $wanted ) {
+					return $identity;
+				}
+			}
 		}
 
-		if ( empty( $identity['id'] ) ) {
-			return new WP_Error(
-				'jmap_identity_invalid',
-				__( 'Matched JMAP identity did not include an id', 'bulwark-jmap-mail' )
-			);
-		}
-
-		return $identity['id'];
+		return null;
 	}
 
 	public function get_account_id() {
