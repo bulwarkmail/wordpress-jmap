@@ -310,7 +310,7 @@ class Bulwark_JMAP_Mailer {
 			if ( null !== $multipart_parts['html'] ) {
 				$plain_text = null !== $multipart_parts['text']
 					? $multipart_parts['text']
-					: wp_strip_all_tags( $multipart_parts['html'] );
+					: $this->html_to_plain_text( $multipart_parts['html'] );
 				$email_object['bodyValues'] = array(
 					'text' => array( 'value' => $plain_text ),
 					'html' => array( 'value' => $multipart_parts['html'] ),
@@ -325,7 +325,7 @@ class Bulwark_JMAP_Mailer {
 			}
 		} elseif ( $is_html ) {
 			// Send as multipart with plain text fallback.
-			$plain_text = wp_strip_all_tags( $message );
+			$plain_text = $this->html_to_plain_text( $message );
 			$email_object['bodyValues'] = array(
 				'text' => array( 'value' => $plain_text ),
 				'html' => array( 'value' => $message ),
@@ -975,6 +975,22 @@ class Bulwark_JMAP_Mailer {
 			'text' => $plain,
 			'html' => $html,
 		);
+	}
+
+	/**
+	 * Convert HTML mail body to a readable plain-text fallback.
+	 *
+	 * @param string $html HTML body.
+	 * @return string
+	 */
+	private function html_to_plain_text( $html ) {
+		$text = preg_replace( '/<br\s*\/?>/i', "\n", (string) $html );
+		$text = preg_replace( '/<\/(?:p|div|h[1-6]|li|tr|blockquote)\s*>/i', "\n", (string) $text );
+		$text = wp_strip_all_tags( (string) $text );
+		$text = html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$text = str_replace( array( "\r\n", "\r" ), "\n", $text );
+		$text = preg_replace( "/\n{3,}/", "\n\n", $text );
+		return trim( $text );
 	}
 
 	/**

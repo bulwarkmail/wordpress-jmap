@@ -433,4 +433,22 @@ return array(
 		assert_same( array( 'reader@example.org' ), $data['to'] ?? null );
 		assert_same( 'Fail me', $data['subject'] ?? null );
 	},
+
+	'html_plain_text_fallback_preserves_line_breaks_and_decodes_entities' => function () {
+		$server = new Test_JMAP_Server();
+		$server->install();
+		new Bulwark_JMAP_Mailer( make_default_options() );
+
+		assert_true(
+			wp_mail(
+				'reader@example.org',
+				'Order summary',
+				'<p>Hello &amp; welcome!</p><p>Line 1<br>Line 2</p>',
+				array( 'Content-Type: text/html; charset=UTF-8' )
+			)
+		);
+
+		$email = reset( $server->emails );
+		assert_same( "Hello & welcome!\nLine 1\nLine 2", $email['bodyValues']['text']['value'] ?? null );
+	},
 );
