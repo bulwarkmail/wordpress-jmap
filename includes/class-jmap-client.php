@@ -225,8 +225,8 @@ class Bulwark_JMAP_Client {
 		$this->upload_url = isset( $this->session['uploadUrl'] ) ? $this->session['uploadUrl'] : null;
 
 		// Resolve the primary mail account.
-		if ( ! empty( $this->session['primaryAccounts']['urn:ietf:params:jmap:mail'] ) ) {
-			$this->account_id = $this->session['primaryAccounts']['urn:ietf:params:jmap:mail'];
+		if ( isset( $this->session['primaryAccounts']['urn:ietf:params:jmap:mail'] ) && '' !== (string) $this->session['primaryAccounts']['urn:ietf:params:jmap:mail'] ) {
+			$this->account_id = (string) $this->session['primaryAccounts']['urn:ietf:params:jmap:mail'];
 		} else {
 			return new WP_Error(
 				'jmap_no_mail_account',
@@ -608,14 +608,14 @@ class Bulwark_JMAP_Client {
 
 		$body = json_decode( wp_remote_retrieve_body( $response ), true );
 
-		if ( empty( $body['blobId'] ) ) {
+		if ( ! isset( $body['blobId'] ) || '' === (string) $body['blobId'] ) {
 			return new WP_Error(
 				'jmap_upload_invalid',
 				__( 'JMAP upload response missing blobId', 'bulwark-jmap-mail' )
 			);
 		}
 
-		return $body['blobId'];
+		return (string) $body['blobId'];
 	}
 
 	/**
@@ -632,7 +632,7 @@ class Bulwark_JMAP_Client {
 			return $responses;
 		}
 
-		if ( empty( $responses[0][1]['list'][0]['id'] ) ) {
+		if ( ! isset( $responses[0][1]['list'][0]['id'] ) || '' === (string) $responses[0][1]['list'][0]['id'] ) {
 			return new WP_Error(
 				'jmap_no_identities',
 				__( 'No sending identities found on the JMAP server', 'bulwark-jmap-mail' )
@@ -702,8 +702,8 @@ class Bulwark_JMAP_Client {
 			return $responses;
 		}
 
-		if ( ! empty( $responses[0][1]['ids'][0] ) ) {
-			return $responses[0][1]['ids'][0];
+		if ( isset( $responses[0][1]['ids'][0] ) && '' !== (string) $responses[0][1]['ids'][0] ) {
+			return (string) $responses[0][1]['ids'][0];
 		}
 
 		return new WP_Error(

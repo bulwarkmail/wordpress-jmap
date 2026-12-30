@@ -205,13 +205,13 @@ class Bulwark_JMAP_Admin_Settings {
 								<?php if ( isset( $entry['attachment_count'] ) ) : ?>
 									<div><?php echo esc_html( sprintf( __( 'Attachments: %d', 'bulwark-jmap-mail' ), (int) $entry['attachment_count'] ) ); ?></div>
 								<?php endif; ?>
-								<?php if ( ! empty( $entry['account_id'] ) ) : ?>
+								<?php if ( isset( $entry['account_id'] ) && '' !== (string) $entry['account_id'] ) : ?>
 									<div><?php echo esc_html( sprintf( __( 'Account: %s', 'bulwark-jmap-mail' ), $entry['account_id'] ) ); ?></div>
 								<?php endif; ?>
-								<?php if ( ! empty( $entry['identity_id'] ) ) : ?>
+								<?php if ( isset( $entry['identity_id'] ) && '' !== (string) $entry['identity_id'] ) : ?>
 									<div><?php echo esc_html( sprintf( __( 'Identity: %s', 'bulwark-jmap-mail' ), $entry['identity_id'] ) ); ?></div>
 								<?php endif; ?>
-								<?php if ( ! empty( $entry['email_id'] ) ) : ?>
+								<?php if ( isset( $entry['email_id'] ) && '' !== (string) $entry['email_id'] ) : ?>
 									<div><?php echo esc_html( sprintf( __( 'Email ID: %s', 'bulwark-jmap-mail' ), $entry['email_id'] ) ); ?></div>
 								<?php endif; ?>
 								<?php if ( ! empty( $entry['note'] ) ) : ?>
@@ -564,7 +564,7 @@ class Bulwark_JMAP_Admin_Settings {
 					}
 				}
 
-				if ( ! empty( $identity_result['id'] ) ) {
+				if ( isset( $identity_result['id'] ) && '' !== (string) $identity_result['id'] ) {
 					if ( '' !== $identity_label ) {
 						$identity_label .= ' ';
 					}

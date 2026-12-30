@@ -113,7 +113,7 @@ class Bulwark_JMAP_Mailer {
 			/* translators: %s: sender address */
 			$notes[] = sprintf( __( 'The account has no identity for %s.', 'bulwark-jmap-mail' ), $from_email );
 		}
-		$identity_id              = $identity['id'];
+		$identity_id              = (string) $identity['id'];
 		$log_entry['from']        = $from_email;
 		$log_entry['identity_id'] = $identity_id;
 
@@ -230,11 +230,11 @@ class Bulwark_JMAP_Mailer {
 			return $this->fail_send( $log_entry, $error_msg );
 		}
 
-		if ( empty( $email_create_responses[0][1]['created'][ $email_create_id ]['id'] ) ) {
+		if ( ! isset( $email_create_responses[0][1]['created'][ $email_create_id ]['id'] ) || '' === (string) $email_create_responses[0][1]['created'][ $email_create_id ]['id'] ) {
 			return $this->fail_send( $log_entry, __( 'JMAP email creation did not return an email id', 'bulwark-jmap-mail' ) );
 		}
 
-		$email_id = $email_create_responses[0][1]['created'][ $email_create_id ]['id'];
+		$email_id = (string) $email_create_responses[0][1]['created'][ $email_create_id ]['id'];
 		$log_entry['email_id'] = $email_id;
 
 		$submission = array(
