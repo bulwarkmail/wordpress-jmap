@@ -191,4 +191,32 @@ return array(
 		assert_false( array_key_exists( 'to', $emails[2] ), 'empty To should be omitted from JMAP email' );
 		assert_same( 2, count( $emails[2]['bcc'] ?? array() ) );
 	},
+
+	'submission_error_without_description_surfaces_jmap_error_type' => function () {
+		$server = new Test_JMAP_Server();
+		$server->fail_submission = function ( $args, $call_id ) {
+			return array(
+				array(
+					'EmailSubmission/set',
+					array(
+						'notCreated' => array(
+							'sub-1' => array( 'type' => 'invalidRecipients' ),
+						),
+					),
+					$call_id,
+				),
+			);
+		};
+		$server->install();
+		new Bulwark_JMAP_Mailer( make_default_options() );
+
+		$failed_error = null;
+		add_action( 'wp_mail_failed', function ( $err ) use ( &$failed_error ) {
+			$failed_error = $err;
+		} );
+
+		assert_false( wp_mail( 'bad@example.org', 'Test', 'Body' ) );
+		assert_true( $failed_error instanceof WP_Error );
+		assert_contains( 'invalidRecipients', $failed_error->get_error_message() );
+	},
 );

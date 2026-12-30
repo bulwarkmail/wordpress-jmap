@@ -228,11 +228,18 @@ class Bulwark_JMAP_Mailer {
 			return $this->fail_send( $log_entry, $email_create_responses->get_error_message() );
 		}
 
+		foreach ( $email_create_responses as $resp ) {
+			if ( isset( $resp[0] ) && 'error' === $resp[0] ) {
+				$error_msg = $this->format_jmap_error( isset( $resp[1] ) && is_array( $resp[1] ) ? $resp[1] : array(), __( 'JMAP error', 'bulwark-jmap-mail' ) );
+				return $this->fail_send( $log_entry, $error_msg );
+			}
+		}
+
 		// Check for errors in Email/set response.
 		if ( isset( $email_create_responses[0][1]['notCreated'] ) && ! empty( $email_create_responses[0][1]['notCreated'] ) ) {
-			$errors = $email_create_responses[0][1]['notCreated'];
+			$errors      = $email_create_responses[0][1]['notCreated'];
 			$first_error = reset( $errors );
-			$error_msg = isset( $first_error['description'] ) ? $first_error['description'] : __( 'Failed to create email', 'bulwark-jmap-mail' );
+			$error_msg   = $this->format_jmap_error( is_array( $first_error ) ? $first_error : array(), __( 'Failed to create email', 'bulwark-jmap-mail' ) );
 			return $this->fail_send( $log_entry, $error_msg );
 		}
 
@@ -284,27 +291,19 @@ class Bulwark_JMAP_Mailer {
 			return $this->fail_send( $log_entry, $submission_responses->get_error_message() );
 		}
 
+		foreach ( $submission_responses as $resp ) {
+			if ( isset( $resp[0] ) && 'error' === $resp[0] ) {
+				$error_msg = $this->format_jmap_error( isset( $resp[1] ) && is_array( $resp[1] ) ? $resp[1] : array(), __( 'JMAP error', 'bulwark-jmap-mail' ) );
+				return $this->fail_send( $log_entry, $error_msg );
+			}
+		}
+
 		// Check for errors in EmailSubmission/set response.
 		if ( isset( $submission_responses[0][1]['notCreated'] ) && ! empty( $submission_responses[0][1]['notCreated'] ) ) {
-			$errors = $submission_responses[0][1]['notCreated'];
+			$errors      = $submission_responses[0][1]['notCreated'];
 			$first_error = reset( $errors );
-			$error_msg = isset( $first_error['description'] ) ? $first_error['description'] : __( 'Failed to submit email', 'bulwark-jmap-mail' );
+			$error_msg   = $this->format_jmap_error( is_array( $first_error ) ? $first_error : array(), __( 'Failed to submit email', 'bulwark-jmap-mail' ) );
 			return $this->fail_send( $log_entry, $error_msg );
-		}
-
-		// Check for JMAP-level errors (e.g. method-level error responses).
-		foreach ( $email_create_responses as $resp ) {
-			if ( isset( $resp[0] ) && $resp[0] === 'error' ) {
-				$error_msg = isset( $resp[1]['description'] ) ? $resp[1]['description'] : __( 'JMAP error', 'bulwark-jmap-mail' );
-				return $this->fail_send( $log_entry, $error_msg );
-			}
-		}
-
-		foreach ( $submission_responses as $resp ) {
-			if ( isset( $resp[0] ) && $resp[0] === 'error' ) {
-				$error_msg = isset( $resp[1]['description'] ) ? $resp[1]['description'] : __( 'JMAP error', 'bulwark-jmap-mail' );
-				return $this->fail_send( $log_entry, $error_msg );
-			}
 		}
 
 		if ( ! $submission_created ) {
@@ -315,6 +314,23 @@ class Bulwark_JMAP_Mailer {
 		Bulwark_JMAP_Connection::set( $this->options['server_url'], 'error', '' );
 
 		return true;
+	}
+
+	/**
+	 * Format a JMAP error or SetError payload into a readable message.
+	 *
+	 * @param array  $error    JMAP error payload.
+	 * @param string $fallback Fallback error message.
+	 * @return string
+	 */
+	private function format_jmap_error( $error, $fallback ) {
+		if ( ! empty( $error['description'] ) ) {
+			return (string) $error['description'];
+		}
+		if ( ! empty( $error['type'] ) ) {
+			return (string) $error['type'];
+		}
+		return $fallback;
 	}
 
 	/**

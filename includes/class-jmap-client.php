@@ -632,6 +632,11 @@ class Bulwark_JMAP_Client {
 			return $responses;
 		}
 
+		$method_error = $this->extract_method_error( $responses );
+		if ( null !== $method_error ) {
+			return $method_error;
+		}
+
 		if ( ! isset( $responses[0][1]['list'][0]['id'] ) || '' === (string) $responses[0][1]['list'][0]['id'] ) {
 			return new WP_Error(
 				'jmap_no_identities',
@@ -702,6 +707,11 @@ class Bulwark_JMAP_Client {
 			return $responses;
 		}
 
+		$method_error = $this->extract_method_error( $responses );
+		if ( null !== $method_error ) {
+			return $method_error;
+		}
+
 		if ( isset( $responses[0][1]['ids'][0] ) && '' !== (string) $responses[0][1]['ids'][0] ) {
 			return (string) $responses[0][1]['ids'][0];
 		}
@@ -714,6 +724,23 @@ class Bulwark_JMAP_Client {
 				$role
 			)
 		);
+	}
+
+	/**
+	 * Extract a WP_Error if any tuple in methodResponses is a JMAP error.
+	 *
+	 * @param array $responses JMAP methodResponses array.
+	 * @return WP_Error|null
+	 */
+	private function extract_method_error( $responses ) {
+		foreach ( $responses as $resp ) {
+			if ( isset( $resp[0] ) && 'error' === $resp[0] ) {
+				$type        = isset( $resp[1]['type'] ) ? (string) $resp[1]['type'] : 'unknown';
+				$description = ! empty( $resp[1]['description'] ) ? (string) $resp[1]['description'] : $type;
+				return new WP_Error( 'jmap_method_error', $description );
+			}
+		}
+		return null;
 	}
 
 	/**
