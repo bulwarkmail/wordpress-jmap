@@ -281,4 +281,37 @@ return array(
 		assert_same( 'Grüß Gott', $email['bodyValues']['text']['value'] ?? null );
 		assert_same( 'Grüße', $email['header:X-Note'] ?? null );
 	},
+
+	'multipart_alternative_message_sends_plain_and_html_parts_instead_of_raw_mime' => function () {
+		$server = new Test_JMAP_Server();
+		$server->install();
+		new Bulwark_JMAP_Mailer( make_default_options() );
+
+		$boundary = '----=_AltPart_42';
+		$body     = implode( "\r\n", array(
+			'This is a multi-part message in MIME format.',
+			'',
+			'--' . $boundary,
+			'Content-Type: text/plain; charset=ISO-8859-1',
+			'Content-Transfer-Encoding: quoted-printable',
+			'',
+			'Gr=FC=DFe in plain text.',
+			'--' . $boundary,
+			'Content-Type: text/html; charset=UTF-8',
+			'Content-Transfer-Encoding: base64',
+			'',
+			base64_encode( '<p>Hello <strong>HTML</strong> world!</p>' ),
+			'--' . $boundary . '--',
+		) );
+
+		assert_true(
+			wp_mail( 'reader@example.org', 'Newsletter', $body, array( 'Content-Type: multipart/alternative; boundary="' . $boundary . '"' ) )
+		);
+
+		$email = reset( $server->emails );
+		assert_same( 'Grüße in plain text.', $email['bodyValues']['text']['value'] ?? null );
+		assert_same( '<p>Hello <strong>HTML</strong> world!</p>', $email['bodyValues']['html']['value'] ?? null );
+		assert_same( array( array( 'partId' => 'text', 'type' => 'text/plain' ) ), $email['textBody'] ?? null );
+		assert_same( array( array( 'partId' => 'html', 'type' => 'text/html' ) ), $email['htmlBody'] ?? null );
+	},
 );

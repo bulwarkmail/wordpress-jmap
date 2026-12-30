@@ -176,7 +176,15 @@ class Bulwark_JMAP_Mailer {
 		// Build the email object.
 		$email_create_id = 'wp-' . wp_generate_password( 12, false );
 		$media_type      = strtolower( trim( explode( ';', (string) $content_type, 2 )[0] ) );
-		$is_html         = ( 'text/html' === $media_type );
+		$boundary        = $this->extract_boundary( (string) $content_type );
+		if ( '' === $boundary ) {
+			$boundary = $parsed['boundary'];
+		}
+		$multipart_parts = null;
+		if ( 'multipart/alternative' === $media_type && '' !== $boundary ) {
+			$multipart_parts = $this->parse_multipart_alternative( $raw_message, $boundary, $charset );
+		}
+		$is_html = ( 'text/html' === $media_type );
 
 		$email_object = array(
 			'from'       => array( array( 'name' => $from_name, 'email' => $from_email ) ),
@@ -231,7 +239,26 @@ class Bulwark_JMAP_Mailer {
 			}
 		}
 
-		if ( $is_html ) {
+		$body_for_link_check = $message;
+		if ( is_array( $multipart_parts ) && ( null !== $multipart_parts['text'] || null !== $multipart_parts['html'] ) ) {
+			$body_for_link_check = (string) ( $multipart_parts['text'] ?? '' ) . "\n" . (string) ( $multipart_parts['html'] ?? '' );
+			if ( null !== $multipart_parts['html'] ) {
+				$plain_text = null !== $multipart_parts['text']
+					? $multipart_parts['text']
+					: wp_strip_all_tags( $multipart_parts['html'] );
+				$email_object['bodyValues'] = array(
+					'text' => array( 'value' => $plain_text ),
+					'html' => array( 'value' => $multipart_parts['html'] ),
+				);
+				$email_object['textBody'] = array( array( 'partId' => 'text', 'type' => 'text/plain' ) );
+				$email_object['htmlBody'] = array( array( 'partId' => 'html', 'type' => 'text/html' ) );
+			} else {
+				$email_object['bodyValues'] = array(
+					'text' => array( 'value' => $multipart_parts['text'] ),
+				);
+				$email_object['textBody'] = array( array( 'partId' => 'text', 'type' => 'text/plain' ) );
+			}
+		} elseif ( $is_html ) {
 			// Send as multipart with plain text fallback.
 			$plain_text = wp_strip_all_tags( $message );
 			$email_object['bodyValues'] = array(
@@ -300,7 +327,7 @@ class Bulwark_JMAP_Mailer {
 				),
 			),
 		);
-		$keep_sent = ! empty( $this->options['keep_sent'] ) && ! $this->holds_account_link( $message );
+		$keep_sent = ! empty( $this->options['keep_sent'] ) && ! $this->holds_account_link( $body_for_link_check );
 		if ( $keep_sent ) {
 			$submission['onSuccessUpdateEmail'] = array(
 				'#sub-1' => array(
@@ -471,6 +498,7 @@ class Bulwark_JMAP_Mailer {
 			'extra_headers' => array(),
 			'content_type'  => 'text/plain',
 			'charset'       => '',
+			'boundary'      => '',
 		);
 
 		if ( empty( $headers ) ) {
@@ -554,6 +582,10 @@ class Bulwark_JMAP_Mailer {
 					}
 					if ( preg_match( '/;\s*charset\s*=\s*"?([^";\s]+)"?/i', $value, $charset_matches ) ) {
 						$result['charset'] = trim( $charset_matches[1] );
+					}
+					$boundary = $this->extract_boundary( $value );
+					if ( '' !== $boundary ) {
+						$result['boundary'] = $boundary;
 					}
 					break;
 				default:
@@ -753,6 +785,129 @@ class Bulwark_JMAP_Mailer {
 		}
 
 		return array( 'email' => $addr );
+	}
+
+	/**
+	 * Extract a MIME boundary parameter from a Content-Type header value.
+	 *
+	 * @param string $value Content-Type header value.
+	 * @return string
+	 */
+	private function extract_boundary( $value ) {
+		if ( preg_match( '/;\s*boundary\s*=\s*(?:"([^"]+)"|([^;\s]+))/i', (string) $value, $matches ) ) {
+			return '' !== $matches[1] ? trim( $matches[1] ) : trim( $matches[2] );
+		}
+		return '';
+	}
+
+	/**
+	 * Parse a pre-built multipart/alternative body into decoded UTF-8 plain and HTML parts.
+	 *
+	 * @param string $raw_message     Raw MIME body.
+	 * @param string $boundary        MIME boundary string.
+	 * @param string $default_charset Fallback charset for parts that omit one.
+	 * @param int    $depth           Recursion depth guard.
+	 * @return array|null
+	 */
+	private function parse_multipart_alternative( $raw_message, $boundary, $default_charset, $depth = 0 ) {
+		if ( '' === $boundary || $depth > 5 ) {
+			return null;
+		}
+
+		$normalized = str_replace( array( "\r\n", "\r" ), "\n", (string) $raw_message );
+		$pattern    = '/(?:^|\n)--' . preg_quote( $boundary, '/' ) . '(--)?[ \t]*(?:\n|$)/';
+		if ( ! preg_match_all( $pattern, $normalized, $matches, PREG_OFFSET_CAPTURE ) || count( $matches[0] ) < 2 ) {
+			return null;
+		}
+
+		$plain = null;
+		$html  = null;
+		$count = count( $matches[0] );
+
+		for ( $i = 0; $i < $count - 1; $i++ ) {
+			if ( isset( $matches[1][ $i ][0] ) && '--' === $matches[1][ $i ][0] ) {
+				break;
+			}
+
+			$part_start = $matches[0][ $i ][1] + strlen( $matches[0][ $i ][0] );
+			$part_end   = $matches[0][ $i + 1 ][1];
+			$part_raw   = substr( $normalized, $part_start, max( 0, $part_end - $part_start ) );
+
+			$sep_pos = strpos( $part_raw, "\n\n" );
+			if ( false !== $sep_pos ) {
+				$header_block = substr( $part_raw, 0, $sep_pos );
+				$part_body    = substr( $part_raw, $sep_pos + 2 );
+			} elseif ( 0 === strpos( $part_raw, "\n" ) ) {
+				$header_block = '';
+				$part_body    = substr( $part_raw, 1 );
+			} else {
+				continue;
+			}
+
+			$header_block  = preg_replace( "/\n[ \t]+/", ' ', $header_block );
+			$part_type     = 'text/plain';
+			$part_charset  = '';
+			$part_boundary = '';
+			$part_encoding = '';
+
+			foreach ( explode( "\n", (string) $header_block ) as $line ) {
+				if ( false === strpos( $line, ':' ) ) {
+					continue;
+				}
+				list( $h_name, $h_val ) = explode( ':', trim( $line ), 2 );
+				$h_name = strtolower( trim( $h_name ) );
+				$h_val  = trim( $h_val );
+
+				if ( 'content-type' === $h_name ) {
+					$media = strtolower( trim( explode( ';', $h_val, 2 )[0] ) );
+					if ( '' !== $media ) {
+						$part_type = $media;
+					}
+					if ( preg_match( '/;\s*charset\s*=\s*"?([^";\s]+)"?/i', $h_val, $cs_matches ) ) {
+						$part_charset = trim( $cs_matches[1] );
+					}
+					$part_boundary = $this->extract_boundary( $h_val );
+				} elseif ( 'content-transfer-encoding' === $h_name ) {
+					$part_encoding = strtolower( $h_val );
+				}
+			}
+
+			if ( 'base64' === $part_encoding ) {
+				$decoded = base64_decode( preg_replace( '/\s+/', '', $part_body ), true );
+				if ( false !== $decoded ) {
+					$part_body = $decoded;
+				}
+			} elseif ( 'quoted-printable' === $part_encoding ) {
+				$part_body = quoted_printable_decode( $part_body );
+			}
+
+			if ( 0 === strpos( $part_type, 'multipart/' ) && '' !== $part_boundary ) {
+				$nested = $this->parse_multipart_alternative( $part_body, $part_boundary, $default_charset, $depth + 1 );
+				if ( is_array( $nested ) ) {
+					if ( null === $plain && null !== $nested['text'] ) {
+						$plain = $nested['text'];
+					}
+					if ( null === $html && null !== $nested['html'] ) {
+						$html = $nested['html'];
+					}
+				}
+			} elseif ( 'text/plain' === $part_type && null === $plain ) {
+				$effective_charset = '' !== $part_charset ? $part_charset : $default_charset;
+				$plain             = $this->convert_to_utf8( $part_body, $effective_charset );
+			} elseif ( 'text/html' === $part_type && null === $html ) {
+				$effective_charset = '' !== $part_charset ? $part_charset : $default_charset;
+				$html              = $this->convert_to_utf8( $part_body, $effective_charset );
+			}
+		}
+
+		if ( null === $plain && null === $html ) {
+			return null;
+		}
+
+		return array(
+			'text' => $plain,
+			'html' => $html,
+		);
 	}
 
 	/**
