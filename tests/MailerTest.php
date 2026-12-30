@@ -391,4 +391,46 @@ return array(
 			@unlink( $png );
 		}
 	},
+
+	'wp_mail_succeeded_and_wp_mail_failed_receive_mail_data' => function () {
+		$server = new Test_JMAP_Server();
+		$server->install();
+		new Bulwark_JMAP_Mailer( make_default_options() );
+
+		$succeeded = array();
+		add_action( 'wp_mail_succeeded', function ( $data ) use ( &$succeeded ) {
+			$succeeded[] = $data;
+		} );
+
+		assert_true( wp_mail( 'reader@example.org', 'Welcome', 'Hi there' ) );
+		assert_same( 1, count( $succeeded ), 'wp_mail_succeeded must fire on send' );
+		assert_same( array( 'reader@example.org' ), $succeeded[0]['to'] ?? null );
+		assert_same( 'Welcome', $succeeded[0]['subject'] ?? null );
+
+		$failed = array();
+		add_action( 'wp_mail_failed', function ( $err ) use ( &$failed ) {
+			$failed[] = $err;
+		} );
+		$server->fail_submission = function ( $args, $call_id ) {
+			return array(
+				array(
+					'EmailSubmission/set',
+					array(
+						'notCreated' => array(
+							'sub-1' => array(
+								'type'        => 'forbiddenFrom',
+								'description' => 'Bad sender',
+							),
+						),
+					),
+					$call_id,
+				),
+			);
+		};
+		assert_false( wp_mail( 'reader@example.org', 'Fail me', 'Body' ) );
+		assert_same( 1, count( $failed ) );
+		$data = $failed[0]->get_error_data();
+		assert_same( array( 'reader@example.org' ), $data['to'] ?? null );
+		assert_same( 'Fail me', $data['subject'] ?? null );
+	},
 );
