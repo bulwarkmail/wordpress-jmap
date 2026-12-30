@@ -34,10 +34,10 @@ class Bulwark_JMAP_Mailer {
 			return $return;
 		}
 
-		$to      = $atts['to'];
-		$subject = $atts['subject'];
-		$message = $atts['message'];
-		$headers = isset( $atts['headers'] ) ? $atts['headers'] : '';
+		$to          = isset( $atts['to'] ) ? $atts['to'] : '';
+		$subject     = isset( $atts['subject'] ) ? (string) $atts['subject'] : '';
+		$raw_message = isset( $atts['message'] ) ? (string) $atts['message'] : '';
+		$headers     = isset( $atts['headers'] ) ? $atts['headers'] : '';
 		$attachments = isset( $atts['attachments'] ) ? $atts['attachments'] : array();
 		if ( ! is_array( $attachments ) ) {
 			$attachments = array_filter( explode( "\n", str_replace( "\r\n", "\n", $attachments ) ) );
@@ -46,22 +46,33 @@ class Bulwark_JMAP_Mailer {
 		// Parse headers.
 		$parsed = $this->parse_headers( $headers );
 
-		$from_name  = ! empty( $parsed['from_name'] )  ? $parsed['from_name']  : $this->options['from_name'];
-		$from_email = ! empty( $parsed['from_email'] ) ? $parsed['from_email'] : $this->options['from_email'];
-		$cc         = $parsed['cc'];
-		$bcc        = $parsed['bcc'];
-		$reply_to   = $parsed['reply_to'];
 		$content_type = apply_filters( 'wp_mail_content_type', $parsed['content_type'] );
+		$charset      = '' !== $parsed['charset'] ? $parsed['charset'] : get_bloginfo( 'charset' );
+		if ( '' === (string) $charset ) {
+			$charset = 'UTF-8';
+		}
+		$charset = trim( (string) apply_filters( 'wp_mail_charset', $charset ) );
+
+		$header_from_name = ! empty( $parsed['from_name'] ) ? $this->convert_to_utf8( $parsed['from_name'], $charset ) : '';
+		$from_name        = '' !== $header_from_name ? $header_from_name : $this->options['from_name'];
+		$from_email       = ! empty( $parsed['from_email'] ) ? $parsed['from_email'] : $this->options['from_email'];
+		if ( '' !== (string) $from_name && ! preg_match( '//u', (string) $from_name ) ) {
+			$from_name = $this->convert_to_utf8( (string) $from_name, $charset );
+		}
+		$cc       = $parsed['cc'];
+		$bcc      = $parsed['bcc'];
+		$reply_to = $parsed['reply_to'];
 
 		// Normalize recipients.
-		$invalid       = 0;
-		$to_addresses  = $this->valid_addresses( $to, $invalid );
-		$cc_addresses  = $this->valid_addresses( $cc, $invalid );
-		$bcc_addresses = $this->valid_addresses( $bcc, $invalid );
-		$reply_to_addresses = $this->valid_addresses( $reply_to, $invalid );
-		$subject    = $this->one_line( $subject );
-		$from_name  = $this->one_line( $from_name );
-		$from_email = $this->one_line( $from_email );
+		$invalid            = 0;
+		$to_addresses       = $this->valid_addresses( $to, $invalid, $charset );
+		$cc_addresses       = $this->valid_addresses( $cc, $invalid, $charset );
+		$bcc_addresses      = $this->valid_addresses( $bcc, $invalid, $charset );
+		$reply_to_addresses = $this->valid_addresses( $reply_to, $invalid, $charset );
+		$subject            = $this->one_line( $this->convert_to_utf8( $subject, $charset ) );
+		$message            = $this->convert_to_utf8( $raw_message, $charset );
+		$from_name          = $this->one_line( $from_name );
+		$from_email         = $this->one_line( $from_email );
 		$log_entry  = $this->build_log_entry( $from_email, array_column( $to_addresses, 'email' ), $subject, $attachments );
 		$notes      = array();
 		if ( $invalid ) {
@@ -192,7 +203,7 @@ class Bulwark_JMAP_Mailer {
 		}
 		if ( ! empty( $parsed['sender'] ) ) {
 			$sender_invalid   = 0;
-			$sender_addresses = $this->valid_addresses( $parsed['sender'], $sender_invalid );
+			$sender_addresses = $this->valid_addresses( $parsed['sender'], $sender_invalid, $charset );
 			if ( ! empty( $sender_addresses ) ) {
 				$email_object['sender'] = $sender_addresses;
 			}
@@ -207,7 +218,12 @@ class Bulwark_JMAP_Mailer {
 			$email_object['messageId'] = $parsed['message_id'];
 		}
 		foreach ( $parsed['extra_headers'] as $header ) {
-			$values = array_map( array( $this, 'one_line' ), $header['values'] );
+			$values = array_map(
+				function ( $val ) use ( $charset ) {
+					return $this->one_line( $this->convert_to_utf8( $val, $charset ) );
+				},
+				$header['values']
+			);
 			if ( count( $values ) === 1 ) {
 				$email_object[ 'header:' . $header['name'] ] = $values[0];
 			} else {
@@ -454,6 +470,7 @@ class Bulwark_JMAP_Mailer {
 			'message_id'    => array(),
 			'extra_headers' => array(),
 			'content_type'  => 'text/plain',
+			'charset'       => '',
 		);
 
 		if ( empty( $headers ) ) {
@@ -534,6 +551,9 @@ class Bulwark_JMAP_Mailer {
 					$type = trim( explode( ';', $value, 2 )[0] );
 					if ( '' !== $type ) {
 						$result['content_type'] = $type;
+					}
+					if ( preg_match( '/;\s*charset\s*=\s*"?([^";\s]+)"?/i', $value, $charset_matches ) ) {
+						$result['charset'] = trim( $charset_matches[1] );
 					}
 					break;
 				default:
@@ -736,14 +756,48 @@ class Bulwark_JMAP_Mailer {
 	}
 
 	/**
+	 * Convert a string from the configured mail charset to UTF-8 for JMAP JSON.
+	 *
+	 * @param string $value   Raw string.
+	 * @param string $charset Declared charset.
+	 * @return string
+	 */
+	private function convert_to_utf8( $value, $charset ) {
+		if ( '' === $value || '' === $charset ) {
+			return $value;
+		}
+		if ( 0 === strcasecmp( $charset, 'UTF-8' ) || 0 === strcasecmp( $charset, 'UTF8' ) ) {
+			return $value;
+		}
+		if ( function_exists( 'mb_convert_encoding' ) ) {
+			try {
+				$converted = @mb_convert_encoding( $value, 'UTF-8', $charset );
+				if ( false !== $converted ) {
+					return $converted;
+				}
+			} catch ( Throwable $e ) {
+				// Unknown charset throws ValueError on PHP 8+; fall back below.
+			}
+		}
+		if ( function_exists( 'iconv' ) ) {
+			$converted = @iconv( $charset, 'UTF-8//IGNORE', $value );
+			if ( false !== $converted ) {
+				return $converted;
+			}
+		}
+		return $value;
+	}
+
+	/**
 	 * Convert an address field to JMAP EmailAddress objects, leaving out what
 	 * is not an email address.
 	 *
 	 * @param string|array $addresses Comma separated string or list.
 	 * @param int          $invalid   Counts what was left out.
+	 * @param string       $charset   Declared mail charset.
 	 * @return array
 	 */
-	private function valid_addresses( $addresses, &$invalid ) {
+	private function valid_addresses( $addresses, &$invalid, $charset = 'UTF-8' ) {
 		if ( empty( $addresses ) ) {
 			return array();
 		}
@@ -763,6 +817,9 @@ class Bulwark_JMAP_Mailer {
 				if ( null === $parsed || ! is_email( $parsed['email'] ) ) {
 					++$invalid;
 					continue;
+				}
+				if ( isset( $parsed['name'] ) ) {
+					$parsed['name'] = $this->one_line( $this->convert_to_utf8( $parsed['name'], $charset ) );
 				}
 				$result[] = $parsed;
 			}

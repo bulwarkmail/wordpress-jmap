@@ -248,4 +248,37 @@ return array(
 		assert_false( array_key_exists( 'header:MIME-Version', $email ) );
 		assert_same( '<p>Hello</p>', $email['bodyValues']['html']['value'] ?? null );
 	},
+
+	'non_utf8_charsets_and_unknown_charset_are_converted_safely' => function () {
+		$server = new Test_JMAP_Server();
+		$server->install();
+		new Bulwark_JMAP_Mailer( make_default_options( array( 'from_name' => 'Bäckerei Müller' ) ) );
+
+		assert_true(
+			wp_mail( 'reader@example.org', 'Unknown', 'Plain', array( 'Content-Type: text/plain; charset=bogus-charset' ) ),
+			'unknown charset must not throw ValueError'
+		);
+
+		assert_true(
+			wp_mail(
+				"M\xFCller <reader@example.org>",
+				"\xDCbersicht",
+				"Gr\xFC\xDF Gott",
+				array(
+					'Content-Type: text/plain; charset=ISO-8859-1',
+					"Cc: S\xF6ren <soren@example.org>",
+					"X-Note: Gr\xFC\xDFe",
+				)
+			),
+			'ISO-8859-1 mail with UTF-8 site from_name should convert cleanly'
+		);
+		$emails = array_values( $server->emails );
+		$email  = $emails[1];
+		assert_same( 'Bäckerei Müller', $email['from'][0]['name'] ?? null );
+		assert_same( 'Müller', $email['to'][0]['name'] ?? null );
+		assert_same( 'Sören', $email['cc'][0]['name'] ?? null );
+		assert_same( 'Übersicht', $email['subject'] ?? null );
+		assert_same( 'Grüß Gott', $email['bodyValues']['text']['value'] ?? null );
+		assert_same( 'Grüße', $email['header:X-Note'] ?? null );
+	},
 );

@@ -500,13 +500,21 @@ class Bulwark_JMAP_Client {
 			'methodCalls' => $method_calls,
 		);
 
+		$encoded = wp_json_encode( $payload, JSON_UNESCAPED_SLASHES );
+		if ( false === $encoded ) {
+			return new WP_Error(
+				'jmap_encode_error',
+				__( 'Failed to encode JMAP request as JSON', 'bulwark-jmap-mail' )
+			);
+		}
+
 		$response = wp_remote_post( $this->api_url, array(
 			'headers'     => array(
 				'Authorization' => $this->auth_header,
 				'Content-Type'  => 'application/json',
 				'Accept'        => 'application/json',
 			),
-			'body'        => wp_json_encode( $payload, JSON_UNESCAPED_SLASHES ),
+			'body'        => $encoded,
 			'data_format' => 'body',
 			'httpversion' => '1.1',
 			'timeout'     => 30,
