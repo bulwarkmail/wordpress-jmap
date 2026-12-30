@@ -117,6 +117,15 @@ The password is stored in the WordPress options table. For higher-security deplo
 
 ## Changelog
 
+### 1.2.0
+
+- Mail from other plugins with a text and an HTML version arrives properly, without technical text in it
+- Images inside a mail are sent along (WordPress 6.9 and newer)
+- A mail the server refuses no longer stays in Sent
+- Mail with only Cc or Bcc, and names with a comma in them, reach everyone
+- Umlauts and other special characters arrive correctly from every site
+- Other plugins can set the sender and the kind of a mail, as they can without this plugin
+
 ### 1.0.0
 
 - Initial release of the WordPress JMAP mailer
