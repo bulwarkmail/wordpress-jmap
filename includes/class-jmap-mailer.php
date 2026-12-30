@@ -53,11 +53,16 @@ class Bulwark_JMAP_Mailer {
 		}
 		$charset = trim( (string) apply_filters( 'wp_mail_charset', $charset ) );
 
+		$default_from_name  = isset( $this->options['from_name'] ) ? (string) $this->options['from_name'] : '';
+		$default_from_email = isset( $this->options['from_email'] ) ? (string) $this->options['from_email'] : '';
+
 		$header_from_name = ! empty( $parsed['from_name'] ) ? $this->convert_to_utf8( $parsed['from_name'], $charset ) : '';
-		$from_name        = '' !== $header_from_name ? $header_from_name : $this->options['from_name'];
-		$from_email       = ! empty( $parsed['from_email'] ) ? $parsed['from_email'] : $this->options['from_email'];
-		if ( '' !== (string) $from_name && ! preg_match( '//u', (string) $from_name ) ) {
-			$from_name = $this->convert_to_utf8( (string) $from_name, $charset );
+		$from_name        = '' !== $header_from_name ? $header_from_name : $default_from_name;
+		$from_email       = ! empty( $parsed['from_email'] ) ? $parsed['from_email'] : $default_from_email;
+		$from_email       = trim( (string) apply_filters( 'wp_mail_from', $from_email ) );
+		$from_name        = trim( (string) apply_filters( 'wp_mail_from_name', $from_name ) );
+		if ( '' !== $from_name && ! preg_match( '//u', $from_name ) ) {
+			$from_name = $this->convert_to_utf8( $from_name, $charset );
 		}
 		$cc       = $parsed['cc'];
 		$bcc      = $parsed['bcc'];
@@ -103,7 +108,7 @@ class Bulwark_JMAP_Mailer {
 
 		// A sender the account doesn't have is replaced and reported, never a
 		// reason to lose the mail: password resets may carry any From.
-		$configured = $this->one_line( $this->options['from_email'] );
+		$configured = $this->one_line( $default_from_email );
 		$valid      = (bool) is_email( $from_email );
 		// An invalid address must not pass as part of a `*@domain` identity.
 		$identity   = $valid ? Bulwark_JMAP_Client::find_identity( $identities, $from_email ) : null;

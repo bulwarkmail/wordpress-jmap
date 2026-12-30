@@ -314,4 +314,35 @@ return array(
 		assert_same( array( array( 'partId' => 'text', 'type' => 'text/plain' ) ), $email['textBody'] ?? null );
 		assert_same( array( array( 'partId' => 'html', 'type' => 'text/html' ) ), $email['htmlBody'] ?? null );
 	},
+
+	'wp_mail_from_filters_apply_and_missing_from_options_do_not_warn' => function () {
+		$server = new Test_JMAP_Server();
+		$server->identities = array(
+			array( 'id' => 'id-1', 'name' => 'Site', 'email' => 'noreply@example.org' ),
+			array( 'id' => 'id-wild', 'name' => 'Domain', 'email' => '*@example.org' ),
+		);
+		$server->install();
+		new Bulwark_JMAP_Mailer( array(
+			'enabled'    => 1,
+			'keep_sent'  => 1,
+			'server_url' => 'https://mail.example.org',
+			'username'   => 'user@example.org',
+			'password'   => 'app-password',
+		) );
+
+		add_filter( 'wp_mail_from', function () {
+			return 'orders@example.org';
+		} );
+		add_filter( 'wp_mail_from_name', function () {
+			return 'Shop Orders';
+		} );
+
+		assert_true( wp_mail( 'customer@example.org', 'Order #99', 'Confirmed.' ) );
+		assert_same( array(), $GLOBALS['test_php_warnings'], 'omitted from options must not warn' );
+		$email = reset( $server->emails );
+		assert_same( 'orders@example.org', $email['from'][0]['email'] ?? null );
+		assert_same( 'Shop Orders', $email['from'][0]['name'] ?? null );
+		$sub = reset( $server->submissions );
+		assert_same( 'id-wild', $sub['identityId'] ?? null );
+	},
 );
