@@ -42,6 +42,10 @@ class Bulwark_JMAP_Mailer {
 		if ( ! is_array( $attachments ) ) {
 			$attachments = array_filter( explode( "\n", str_replace( "\r\n", "\n", $attachments ) ) );
 		}
+		$embeds = isset( $atts['embeds'] ) ? $atts['embeds'] : array();
+		if ( ! is_array( $embeds ) ) {
+			$embeds = array_filter( explode( "\n", str_replace( "\r\n", "\n", $embeds ) ) );
+		}
 
 		// Parse headers.
 		$parsed = $this->parse_headers( $headers );
@@ -167,6 +171,54 @@ class Bulwark_JMAP_Mailer {
 				'disposition' => 'attachment',
 			);
 		}
+		$attachment_count = count( $jmap_attachments );
+
+		// Upload embedded files (WordPress 6.9+ $embeds) using the same file checks.
+		foreach ( $embeds as $key => $embed_path ) {
+			$embed_args = apply_filters(
+				'wp_mail_embed_args',
+				array(
+					'path'        => $embed_path,
+					'cid'         => (string) $key,
+					'name'        => is_string( $embed_path ) ? basename( $embed_path ) : '',
+					'encoding'    => 'base64',
+					'type'        => '',
+					'disposition' => 'inline',
+				)
+			);
+			$path      = isset( $embed_args['path'] ) ? $embed_args['path'] : '';
+			$file_data = $this->read_attachment( $path );
+			if ( null === $file_data ) {
+				++$skipped;
+				continue;
+			}
+			$name = $this->one_line( ! empty( $embed_args['name'] ) ? (string) $embed_args['name'] : basename( $path ) );
+			$type = ! empty( $embed_args['type'] ) ? $this->one_line( (string) $embed_args['type'] ) : '';
+			if ( '' === $type ) {
+				$mime_type = wp_check_filetype( $name );
+				if ( empty( $mime_type['type'] ) ) {
+					$mime_type = wp_check_filetype( basename( $path ) );
+				}
+				$type = ! empty( $mime_type['type'] ) ? $mime_type['type'] : 'application/octet-stream';
+			}
+
+			$blob_id = $client->upload_blob( $file_data, $type );
+			if ( is_wp_error( $blob_id ) ) {
+				return $this->fail_send( $log_entry, $blob_id->get_error_message() );
+			}
+
+			$part = array(
+				'blobId'      => $blob_id,
+				'type'        => $type,
+				'name'        => $name,
+				'disposition' => ! empty( $embed_args['disposition'] ) ? $this->one_line( (string) $embed_args['disposition'] ) : 'inline',
+			);
+			$cid = isset( $embed_args['cid'] ) ? trim( $this->one_line( (string) $embed_args['cid'] ), " \t<>" ) : '';
+			if ( '' !== $cid ) {
+				$part['cid'] = $cid;
+			}
+			$jmap_attachments[] = $part;
+		}
 
 		if ( $skipped ) {
 			$notes[] = sprintf(
@@ -282,7 +334,7 @@ class Bulwark_JMAP_Mailer {
 		if ( ! empty( $jmap_attachments ) ) {
 			$email_object['attachments'] = $jmap_attachments;
 		}
-		$log_entry['attachment_count'] = count( $jmap_attachments );
+		$log_entry['attachment_count'] = $attachment_count;
 
 		$email_create_responses = $client->request( array(
 			array(

@@ -345,4 +345,50 @@ return array(
 		$sub = reset( $server->submissions );
 		assert_same( 'id-wild', $sub['identityId'] ?? null );
 	},
+
+	'embeds_are_uploaded_as_inline_parts_with_cid_and_stream_wrappers_are_rejected' => function () {
+		$server = new Test_JMAP_Server();
+		$server->install();
+		new Bulwark_JMAP_Mailer( make_default_options() );
+
+		$tmp = tempnam( sys_get_temp_dir(), 'jmap-embed-' );
+		$png = $tmp . '.png';
+		rename( $tmp, $png );
+		file_put_contents( $png, 'PNGDATA' );
+
+		add_filter( 'wp_mail_embed_args', function ( $args ) {
+			if ( 'logo' === ( $args['cid'] ?? '' ) ) {
+				$args['name'] = 'brand.png';
+			}
+			return $args;
+		} );
+
+		try {
+			assert_true(
+				wp_mail(
+					'reader@example.org',
+					'Inline image',
+					'<p><img src="cid:logo"></p>',
+					array( 'Content-Type: text/html; charset=UTF-8' ),
+					array(),
+					array(
+						'logo' => $png,
+						'bad'  => 'php://filter/resource=' . $png,
+					)
+				)
+			);
+
+			$email = reset( $server->emails );
+			assert_same( 1, count( $email['attachments'] ?? array() ), 'only safe file embed should be uploaded' );
+			assert_same( 'brand.png', $email['attachments'][0]['name'] ?? null );
+			assert_same( 'image/png', $email['attachments'][0]['type'] ?? null );
+			assert_same( 'inline', $email['attachments'][0]['disposition'] ?? null );
+			assert_same( 'logo', $email['attachments'][0]['cid'] ?? null );
+
+			$entries = Bulwark_JMAP_Mail_Log::get_entries();
+			assert_contains( '1', $entries[0]['note'] ?? '', 'rejected embed should be counted in mail log note' );
+		} finally {
+			@unlink( $png );
+		}
+	},
 );
