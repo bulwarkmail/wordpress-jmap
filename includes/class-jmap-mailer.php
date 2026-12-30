@@ -51,7 +51,7 @@ class Bulwark_JMAP_Mailer {
 		$cc         = $parsed['cc'];
 		$bcc        = $parsed['bcc'];
 		$reply_to   = $parsed['reply_to'];
-		$content_type = $parsed['content_type'];
+		$content_type = apply_filters( 'wp_mail_content_type', $parsed['content_type'] );
 
 		// Normalize recipients.
 		$invalid       = 0;
@@ -164,7 +164,8 @@ class Bulwark_JMAP_Mailer {
 
 		// Build the email object.
 		$email_create_id = 'wp-' . wp_generate_password( 12, false );
-		$is_html = ( 'text/html' === $content_type );
+		$media_type      = strtolower( trim( explode( ';', (string) $content_type, 2 )[0] ) );
+		$is_html         = ( 'text/html' === $media_type );
 
 		$email_object = array(
 			'from'       => array( array( 'name' => $from_name, 'email' => $from_email ) ),
@@ -188,6 +189,30 @@ class Bulwark_JMAP_Mailer {
 		}
 		if ( ! empty( $reply_to_addresses ) ) {
 			$email_object['replyTo'] = $reply_to_addresses;
+		}
+		if ( ! empty( $parsed['sender'] ) ) {
+			$sender_invalid   = 0;
+			$sender_addresses = $this->valid_addresses( $parsed['sender'], $sender_invalid );
+			if ( ! empty( $sender_addresses ) ) {
+				$email_object['sender'] = $sender_addresses;
+			}
+		}
+		if ( ! empty( $parsed['in_reply_to'] ) ) {
+			$email_object['inReplyTo'] = $parsed['in_reply_to'];
+		}
+		if ( ! empty( $parsed['references'] ) ) {
+			$email_object['references'] = $parsed['references'];
+		}
+		if ( ! empty( $parsed['message_id'] ) ) {
+			$email_object['messageId'] = $parsed['message_id'];
+		}
+		foreach ( $parsed['extra_headers'] as $header ) {
+			$values = array_map( array( $this, 'one_line' ), $header['values'] );
+			if ( count( $values ) === 1 ) {
+				$email_object[ 'header:' . $header['name'] ] = $values[0];
+			} else {
+				$email_object[ 'header:' . $header['name'] . ':all' ] = $values;
+			}
 		}
 
 		if ( $is_html ) {
@@ -418,30 +443,61 @@ class Bulwark_JMAP_Mailer {
 	 */
 	private function parse_headers( $headers ) {
 		$result = array(
-			'from_name'    => '',
-			'from_email'   => '',
-			'cc'           => array(),
-			'bcc'          => array(),
-			'reply_to'     => array(),
-			'content_type' => 'text/plain',
+			'from_name'     => '',
+			'from_email'    => '',
+			'sender'        => array(),
+			'cc'            => array(),
+			'bcc'           => array(),
+			'reply_to'      => array(),
+			'in_reply_to'   => array(),
+			'references'    => array(),
+			'message_id'    => array(),
+			'extra_headers' => array(),
+			'content_type'  => 'text/plain',
 		);
 
 		if ( empty( $headers ) ) {
 			return $result;
 		}
 
-		if ( ! is_array( $headers ) ) {
-			$headers = explode( "\n", str_replace( "\r\n", "\n", $headers ) );
+		$raw_lines = array();
+		if ( is_string( $headers ) ) {
+			$unfolded  = preg_replace( "/\n[ \t]+/", ' ', str_replace( array( "\r\n", "\r" ), "\n", $headers ) );
+			$raw_lines = explode( "\n", $unfolded );
+		} elseif ( is_array( $headers ) ) {
+			foreach ( $headers as $header ) {
+				if ( ! is_string( $header ) ) {
+					continue;
+				}
+				$unfolded = preg_replace( "/\n[ \t]+/", ' ', str_replace( array( "\r\n", "\r" ), "\n", $header ) );
+				foreach ( explode( "\n", $unfolded ) as $line ) {
+					if ( ! empty( $raw_lines ) && preg_match( '/^[ \t]+/', $line ) ) {
+						$raw_lines[ count( $raw_lines ) - 1 ] .= ' ' . trim( $line );
+					} else {
+						$raw_lines[] = $line;
+					}
+				}
+			}
 		}
 
-		foreach ( $headers as $header ) {
+		$reserved_headers = array(
+			'to',
+			'subject',
+			'date',
+			'mime-version',
+			'x-mailer',
+			'content-transfer-encoding',
+		);
+
+		foreach ( $raw_lines as $header ) {
 			if ( false === strpos( $header, ':' ) ) {
 				continue;
 			}
 
-			list( $name, $value ) = explode( ':', trim( $header ), 2 );
-			$name  = strtolower( trim( $name ) );
-			$value = trim( $value );
+			list( $raw_name, $value ) = explode( ':', trim( $header ), 2 );
+			$raw_name = trim( $raw_name );
+			$name     = strtolower( $raw_name );
+			$value    = $this->one_line( $value );
 
 			switch ( $name ) {
 				case 'from':
@@ -449,6 +505,11 @@ class Bulwark_JMAP_Mailer {
 					if ( null !== $from_mailbox ) {
 						$result['from_name']  = isset( $from_mailbox['name'] ) ? $from_mailbox['name'] : '';
 						$result['from_email'] = $from_mailbox['email'];
+					}
+					break;
+				case 'sender':
+					if ( '' !== $value ) {
+						$result['sender'][] = $value;
 					}
 					break;
 				case 'cc':
@@ -460,15 +521,62 @@ class Bulwark_JMAP_Mailer {
 				case 'reply-to':
 					$result['reply_to'][] = $value;
 					break;
+				case 'in-reply-to':
+					$result['in_reply_to'] = array_merge( $result['in_reply_to'], $this->parse_message_ids( $value ) );
+					break;
+				case 'references':
+					$result['references'] = array_merge( $result['references'], $this->parse_message_ids( $value ) );
+					break;
+				case 'message-id':
+					$result['message_id'] = array_merge( $result['message_id'], $this->parse_message_ids( $value ) );
+					break;
 				case 'content-type':
-					if ( false !== strpos( strtolower( $value ), 'text/html' ) ) {
-						$result['content_type'] = 'text/html';
+					$type = trim( explode( ';', $value, 2 )[0] );
+					if ( '' !== $type ) {
+						$result['content_type'] = $type;
 					}
+					break;
+				default:
+					if ( in_array( $name, $reserved_headers, true ) ) {
+						break;
+					}
+					if ( ! preg_match( '/^[!#$%&\'*+\-.^_`|~0-9A-Za-z]+$/', $raw_name ) ) {
+						break;
+					}
+					if ( ! isset( $result['extra_headers'][ $name ] ) ) {
+						$result['extra_headers'][ $name ] = array(
+							'name'   => $raw_name,
+							'values' => array(),
+						);
+					}
+					$result['extra_headers'][ $name ]['values'][] = $value;
 					break;
 			}
 		}
 
 		return $result;
+	}
+
+	/**
+	 * Parse RFC 5322 Message-ID list into bare IDs without angle brackets for JMAP.
+	 *
+	 * @param string $value Raw header value.
+	 * @return array
+	 */
+	private function parse_message_ids( $value ) {
+		if ( preg_match_all( '/<([^<>\s]+)>/', (string) $value, $matches ) && ! empty( $matches[1] ) ) {
+			return array_values( array_filter( array_map( 'trim', $matches[1] ), 'strlen' ) );
+		}
+
+		$parts = preg_split( '/[\s,]+/', trim( (string) $value ) );
+		$ids   = array();
+		foreach ( $parts as $part ) {
+			$id = trim( $part, " \t<>" );
+			if ( '' !== $id ) {
+				$ids[] = $id;
+			}
+		}
+		return $ids;
 	}
 
 	/**

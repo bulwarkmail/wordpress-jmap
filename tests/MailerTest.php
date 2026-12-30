@@ -219,4 +219,33 @@ return array(
 		assert_true( $failed_error instanceof WP_Error );
 		assert_contains( 'invalidRecipients', $failed_error->get_error_message() );
 	},
+
+	'extra_folded_headers_and_wp_mail_content_type_are_applied' => function () {
+		$server = new Test_JMAP_Server();
+		$server->install();
+		new Bulwark_JMAP_Mailer( make_default_options() );
+
+		$headers = array(
+			'In-Reply-To: <parent@example.org>',
+			"References: <root@example.org>\r\n <parent@example.org>",
+			'List-Unsubscribe: <mailto:unsub@example.org>,',
+			' <https://example.org/unsub>',
+			'X-Tag: alpha',
+			'X-Tag: beta',
+			'MIME-Version: 1.0',
+		);
+		add_filter( 'wp_mail_content_type', function () {
+			return 'text/html';
+		} );
+
+		assert_true( wp_mail( 'reader@example.org', 'Thread', '<p>Hello</p>', $headers ) );
+
+		$email = reset( $server->emails );
+		assert_same( array( 'parent@example.org' ), $email['inReplyTo'] ?? null );
+		assert_same( array( 'root@example.org', 'parent@example.org' ), $email['references'] ?? null );
+		assert_same( '<mailto:unsub@example.org>, <https://example.org/unsub>', $email['header:List-Unsubscribe'] ?? null );
+		assert_same( array( 'alpha', 'beta' ), $email['header:X-Tag:all'] ?? null );
+		assert_false( array_key_exists( 'header:MIME-Version', $email ) );
+		assert_same( '<p>Hello</p>', $email['bodyValues']['html']['value'] ?? null );
+	},
 );
