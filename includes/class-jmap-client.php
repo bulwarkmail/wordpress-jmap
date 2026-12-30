@@ -225,8 +225,8 @@ class Bulwark_JMAP_Client {
 		$this->upload_url = isset( $this->session['uploadUrl'] ) ? $this->session['uploadUrl'] : null;
 
 		// Resolve the primary mail account.
-		if ( ! empty( $this->session['primaryAccounts']['urn:ietf:params:jmap:mail'] ) ) {
-			$this->account_id = $this->session['primaryAccounts']['urn:ietf:params:jmap:mail'];
+		if ( isset( $this->session['primaryAccounts']['urn:ietf:params:jmap:mail'] ) && '' !== (string) $this->session['primaryAccounts']['urn:ietf:params:jmap:mail'] ) {
+			$this->account_id = (string) $this->session['primaryAccounts']['urn:ietf:params:jmap:mail'];
 		} else {
 			return new WP_Error(
 				'jmap_no_mail_account',
@@ -500,13 +500,21 @@ class Bulwark_JMAP_Client {
 			'methodCalls' => $method_calls,
 		);
 
+		$encoded = wp_json_encode( $payload, JSON_UNESCAPED_SLASHES );
+		if ( false === $encoded ) {
+			return new WP_Error(
+				'jmap_encode_error',
+				__( 'Failed to encode JMAP request as JSON', 'bulwark-jmap-mail' )
+			);
+		}
+
 		$response = wp_remote_post( $this->api_url, array(
 			'headers'     => array(
 				'Authorization' => $this->auth_header,
 				'Content-Type'  => 'application/json',
 				'Accept'        => 'application/json',
 			),
-			'body'        => wp_json_encode( $payload, JSON_UNESCAPED_SLASHES ),
+			'body'        => $encoded,
 			'data_format' => 'body',
 			'httpversion' => '1.1',
 			'timeout'     => 30,
@@ -608,14 +616,14 @@ class Bulwark_JMAP_Client {
 
 		$body = json_decode( wp_remote_retrieve_body( $response ), true );
 
-		if ( empty( $body['blobId'] ) ) {
+		if ( ! isset( $body['blobId'] ) || '' === (string) $body['blobId'] ) {
 			return new WP_Error(
 				'jmap_upload_invalid',
 				__( 'JMAP upload response missing blobId', 'bulwark-jmap-mail' )
 			);
 		}
 
-		return $body['blobId'];
+		return (string) $body['blobId'];
 	}
 
 	/**
@@ -632,7 +640,12 @@ class Bulwark_JMAP_Client {
 			return $responses;
 		}
 
-		if ( empty( $responses[0][1]['list'][0]['id'] ) ) {
+		$method_error = $this->extract_method_error( $responses );
+		if ( null !== $method_error ) {
+			return $method_error;
+		}
+
+		if ( ! isset( $responses[0][1]['list'][0]['id'] ) || '' === (string) $responses[0][1]['list'][0]['id'] ) {
 			return new WP_Error(
 				'jmap_no_identities',
 				__( 'No sending identities found on the JMAP server', 'bulwark-jmap-mail' )
@@ -702,8 +715,13 @@ class Bulwark_JMAP_Client {
 			return $responses;
 		}
 
-		if ( ! empty( $responses[0][1]['ids'][0] ) ) {
-			return $responses[0][1]['ids'][0];
+		$method_error = $this->extract_method_error( $responses );
+		if ( null !== $method_error ) {
+			return $method_error;
+		}
+
+		if ( isset( $responses[0][1]['ids'][0] ) && '' !== (string) $responses[0][1]['ids'][0] ) {
+			return (string) $responses[0][1]['ids'][0];
 		}
 
 		return new WP_Error(
@@ -714,6 +732,23 @@ class Bulwark_JMAP_Client {
 				$role
 			)
 		);
+	}
+
+	/**
+	 * Extract a WP_Error if any tuple in methodResponses is a JMAP error.
+	 *
+	 * @param array $responses JMAP methodResponses array.
+	 * @return WP_Error|null
+	 */
+	private function extract_method_error( $responses ) {
+		foreach ( $responses as $resp ) {
+			if ( isset( $resp[0] ) && 'error' === $resp[0] ) {
+				$type        = isset( $resp[1]['type'] ) ? (string) $resp[1]['type'] : 'unknown';
+				$description = ! empty( $resp[1]['description'] ) ? (string) $resp[1]['description'] : $type;
+				return new WP_Error( 'jmap_method_error', $description );
+			}
+		}
+		return null;
 	}
 
 	/**
