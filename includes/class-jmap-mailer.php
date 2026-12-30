@@ -69,7 +69,7 @@ class Bulwark_JMAP_Mailer {
 			$notes[] = sprintf( __( 'Invalid addresses left out: %d.', 'bulwark-jmap-mail' ), $invalid );
 		}
 
-		if ( empty( $to_addresses ) ) {
+		if ( empty( $to_addresses ) && empty( $cc_addresses ) && empty( $bcc_addresses ) ) {
 			return $this->fail_send( $log_entry, __( 'No valid recipient email address provided.', 'bulwark-jmap-mail' ), false );
 		}
 
@@ -168,7 +168,6 @@ class Bulwark_JMAP_Mailer {
 
 		$email_object = array(
 			'from'       => array( array( 'name' => $from_name, 'email' => $from_email ) ),
-			'to'         => $to_addresses,
 			'subject'    => $subject,
 			'keywords'   => array(
 				'$draft' => true,
@@ -176,6 +175,10 @@ class Bulwark_JMAP_Mailer {
 			),
 			'mailboxIds' => array( $sent_mailbox_id => true ),
 		);
+
+		if ( ! empty( $to_addresses ) ) {
+			$email_object['to'] = $to_addresses;
+		}
 
 		if ( ! empty( $cc_addresses ) ) {
 			$email_object['cc'] = $cc_addresses;
@@ -426,21 +429,20 @@ class Bulwark_JMAP_Mailer {
 
 			switch ( $name ) {
 				case 'from':
-					if ( preg_match( '/(.*)<(.+)>/', $value, $matches ) ) {
-						$result['from_name']  = trim( $matches[1], ' "' );
-						$result['from_email'] = trim( $matches[2] );
-					} else {
-						$result['from_email'] = trim( $value );
+					$from_mailbox = $this->parse_mailbox( $value );
+					if ( null !== $from_mailbox ) {
+						$result['from_name']  = isset( $from_mailbox['name'] ) ? $from_mailbox['name'] : '';
+						$result['from_email'] = $from_mailbox['email'];
 					}
 					break;
 				case 'cc':
-					$result['cc'] = array_merge( $result['cc'], explode( ',', $value ) );
+					$result['cc'][] = $value;
 					break;
 				case 'bcc':
-					$result['bcc'] = array_merge( $result['bcc'], explode( ',', $value ) );
+					$result['bcc'][] = $value;
 					break;
 				case 'reply-to':
-					$result['reply_to'] = array_merge( $result['reply_to'], explode( ',', $value ) );
+					$result['reply_to'][] = $value;
 					break;
 				case 'content-type':
 					if ( false !== strpos( strtolower( $value ), 'text/html' ) ) {
@@ -475,6 +477,141 @@ class Bulwark_JMAP_Mailer {
 	}
 
 	/**
+	 * Split a comma-separated RFC 5322 mailbox list while respecting quoted strings,
+	 * comments, and angle brackets.
+	 *
+	 * @param string $value Raw address list string.
+	 * @return array
+	 */
+	private function split_mailbox_list( $value ) {
+		$items       = array();
+		$current     = '';
+		$len         = strlen( $value );
+		$in_quotes   = false;
+		$escaped     = false;
+		$angle_depth = 0;
+		$paren_depth = 0;
+
+		for ( $i = 0; $i < $len; $i++ ) {
+			$ch = $value[ $i ];
+
+			if ( $escaped ) {
+				$current .= $ch;
+				$escaped  = false;
+				continue;
+			}
+
+			if ( '\\' === $ch && ( $in_quotes || $paren_depth > 0 ) ) {
+				$current .= $ch;
+				$escaped  = true;
+				continue;
+			}
+
+			if ( '"' === $ch && 0 === $paren_depth ) {
+				$in_quotes = ! $in_quotes;
+				$current  .= $ch;
+				continue;
+			}
+
+			if ( ! $in_quotes ) {
+				if ( '(' === $ch ) {
+					$paren_depth++;
+				} elseif ( ')' === $ch && $paren_depth > 0 ) {
+					$paren_depth--;
+				} elseif ( 0 === $paren_depth ) {
+					if ( '<' === $ch ) {
+						$angle_depth++;
+					} elseif ( '>' === $ch && $angle_depth > 0 ) {
+						$angle_depth--;
+					} elseif ( ',' === $ch && 0 === $angle_depth ) {
+						$trimmed = trim( $current );
+						if ( '' !== $trimmed ) {
+							$items[] = $trimmed;
+						}
+						$current = '';
+						continue;
+					}
+				}
+			}
+
+			$current .= $ch;
+		}
+
+		$trimmed = trim( $current );
+		if ( '' !== $trimmed ) {
+			$items[] = $trimmed;
+		}
+
+		return $items;
+	}
+
+	/**
+	 * Parse a single mailbox string into a name/email pair.
+	 *
+	 * @param string $addr Single mailbox string.
+	 * @return array|null
+	 */
+	private function parse_mailbox( $addr ) {
+		$addr      = trim( (string) $addr );
+		$len       = strlen( $addr );
+		$in_quotes = false;
+		$escaped   = false;
+		$lt_pos    = false;
+		$gt_pos    = false;
+
+		for ( $i = 0; $i < $len; $i++ ) {
+			$ch = $addr[ $i ];
+
+			if ( $escaped ) {
+				$escaped = false;
+				continue;
+			}
+
+			if ( '\\' === $ch && $in_quotes ) {
+				$escaped = true;
+				continue;
+			}
+
+			if ( '"' === $ch ) {
+				$in_quotes = ! $in_quotes;
+				continue;
+			}
+
+			if ( ! $in_quotes ) {
+				if ( '<' === $ch && false === $lt_pos ) {
+					$lt_pos = $i;
+				} elseif ( '>' === $ch && false !== $lt_pos ) {
+					$gt_pos = $i;
+					break;
+				}
+			}
+		}
+
+		if ( false !== $lt_pos && false !== $gt_pos && $gt_pos > $lt_pos ) {
+			$email    = trim( substr( $addr, $lt_pos + 1, $gt_pos - $lt_pos - 1 ) );
+			$raw_name = trim( substr( $addr, 0, $lt_pos ) );
+			if ( '' === $email ) {
+				return null;
+			}
+
+			if ( strlen( $raw_name ) >= 2 && '"' === $raw_name[0] && '"' === $raw_name[ strlen( $raw_name ) - 1 ] ) {
+				$name = preg_replace( '/\\\\(.)/', '$1', substr( $raw_name, 1, -1 ) );
+			} else {
+				$name = $raw_name;
+			}
+			$name = $this->one_line( $name );
+
+			return '' === $name ? array( 'email' => $email ) : array( 'name' => $name, 'email' => $email );
+		}
+
+		if ( '' === $addr ) {
+			return null;
+		}
+
+		return array( 'email' => $addr );
+	}
+
+	/**
 	 * Convert an address field to JMAP EmailAddress objects, leaving out what
 	 * is not an email address.
 	 *
@@ -487,27 +624,24 @@ class Bulwark_JMAP_Mailer {
 			return array();
 		}
 		if ( is_string( $addresses ) ) {
-			$addresses = explode( ',', $addresses );
+			$addresses = array( $addresses );
+		} elseif ( ! is_array( $addresses ) ) {
+			return array();
 		}
 
 		$result = array();
-		foreach ( $addresses as $addr ) {
-			$addr = trim( (string) $addr );
-			if ( '' === $addr ) {
+		foreach ( $addresses as $raw ) {
+			if ( ! is_string( $raw ) ) {
 				continue;
 			}
-
-			$name = '';
-			if ( preg_match( '/(.*)<(.+)>/s', $addr, $matches ) ) {
-				$name = $this->one_line( trim( $matches[1], ' "' ) );
-				$addr = trim( $matches[2] );
+			foreach ( $this->split_mailbox_list( $raw ) as $item ) {
+				$parsed = $this->parse_mailbox( $item );
+				if ( null === $parsed || ! is_email( $parsed['email'] ) ) {
+					++$invalid;
+					continue;
+				}
+				$result[] = $parsed;
 			}
-			if ( ! is_email( $addr ) ) {
-				++$invalid;
-				continue;
-			}
-
-			$result[] = '' === $name ? array( 'email' => $addr ) : array( 'name' => $name, 'email' => $addr );
 		}
 
 		return $result;

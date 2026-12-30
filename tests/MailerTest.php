@@ -143,4 +143,52 @@ return array(
 		assert_true( empty( $sent['keywords']['$draft'] ), 'sent copy should not keep $draft' );
 		assert_true( ! empty( $sent['keywords']['$seen'] ), 'sent copy should keep $seen' );
 	},
+
+	'quoted_comma_names_array_lists_and_cc_bcc_only_recipients_work_with_validation' => function () {
+		$server = new Test_JMAP_Server();
+		$server->install();
+		new Bulwark_JMAP_Mailer( make_default_options() );
+
+		$to = '"Doe, Jane" <jane@example.org>, "O\\"Brien, Pat" <pat@example.org>';
+		$headers = array(
+			'Cc: "Support, Billing" <billing@example.org>, Help <help@example.org>, not-an-email',
+			'Reply-To: "Team, Ops" <ops@example.org>',
+		);
+		assert_true( wp_mail( $to, 'Quoted commas', 'Body', $headers ) );
+
+		$email = reset( $server->emails );
+		assert_same(
+			array(
+				array( 'name' => 'Doe, Jane', 'email' => 'jane@example.org' ),
+				array( 'name' => 'O"Brien, Pat', 'email' => 'pat@example.org' ),
+			),
+			$email['to'] ?? null,
+			'quoted commas in To should be preserved'
+		);
+		assert_same(
+			array(
+				array( 'name' => 'Support, Billing', 'email' => 'billing@example.org' ),
+				array( 'name' => 'Help', 'email' => 'help@example.org' ),
+			),
+			$email['cc'] ?? null,
+			'quoted comma Cc should be preserved while invalid address is dropped'
+		);
+		assert_same(
+			array( array( 'name' => 'Team, Ops', 'email' => 'ops@example.org' ) ),
+			$email['replyTo'] ?? null
+		);
+		$log = Bulwark_JMAP_Mail_Log::get_entries();
+		assert_contains( '1', $log[0]['note'] ?? '', 'invalid Cc address should still be counted in note' );
+
+		// Array element containing comma-separated addresses.
+		assert_true( wp_mail( array( 'Ana <ana@example.org>, Ben <ben@example.org>' ), 'Array list', 'Body' ) );
+		$emails = array_values( $server->emails );
+		assert_same( 2, count( $emails[1]['to'] ?? array() ), 'comma list inside array element should split into two recipients' );
+
+		// Bcc-only mail with empty To.
+		assert_true( wp_mail( '', 'Bcc only', 'Body', array( 'Bcc: one@example.org, two@example.org' ) ) );
+		$emails = array_values( $server->emails );
+		assert_false( array_key_exists( 'to', $emails[2] ), 'empty To should be omitted from JMAP email' );
+		assert_same( 2, count( $emails[2]['bcc'] ?? array() ) );
+	},
 );
