@@ -170,7 +170,10 @@ class Bulwark_JMAP_Mailer {
 			'from'       => array( array( 'name' => $from_name, 'email' => $from_email ) ),
 			'to'         => $to_addresses,
 			'subject'    => $subject,
-			'keywords'   => array( '$seen' => true ),
+			'keywords'   => array(
+				'$draft' => true,
+				'$seen'  => true,
+			),
 			'mailboxIds' => array( $sent_mailbox_id => true ),
 		);
 
@@ -247,7 +250,14 @@ class Bulwark_JMAP_Mailer {
 			),
 		);
 		$keep_sent = ! empty( $this->options['keep_sent'] ) && ! $this->holds_account_link( $message );
-		if ( ! $keep_sent ) {
+		if ( $keep_sent ) {
+			$submission['onSuccessUpdateEmail'] = array(
+				'#sub-1' => array(
+					'keywords/$draft' => null,
+					'keywords/$seen'  => true,
+				),
+			);
+		} else {
 			$submission['onSuccessDestroyEmail'] = array( '#sub-1' );
 		}
 
@@ -255,8 +265,13 @@ class Bulwark_JMAP_Mailer {
 			array( 'EmailSubmission/set', $submission, '0' ),
 		) );
 
-		if ( ! $keep_sent && ( is_wp_error( $submission_responses ) || empty( $submission_responses[0][1]['created'] ) ) ) {
-			// Nothing was sent, so no copy should stay behind either.
+		$submission_created = ! is_wp_error( $submission_responses )
+			&& isset( $submission_responses[0][0], $submission_responses[0][1]['created']['sub-1']['id'] )
+			&& 'EmailSubmission/set' === $submission_responses[0][0]
+			&& '' !== (string) $submission_responses[0][1]['created']['sub-1']['id'];
+
+		if ( ! $submission_created ) {
+			// Nothing was sent, so no unsent copy should remain in Sent.
 			$client->request( array(
 				array( 'Email/set', array( 'accountId' => $account_id, 'destroy' => array( $email_id ) ), '0' ),
 			) );
@@ -287,6 +302,10 @@ class Bulwark_JMAP_Mailer {
 				$error_msg = isset( $resp[1]['description'] ) ? $resp[1]['description'] : __( 'JMAP error', 'bulwark-jmap-mail' );
 				return $this->fail_send( $log_entry, $error_msg );
 			}
+		}
+
+		if ( ! $submission_created ) {
+			return $this->fail_send( $log_entry, __( 'JMAP email submission did not return a submission id', 'bulwark-jmap-mail' ) );
 		}
 
 		Bulwark_JMAP_Mail_Log::add( array_merge( $log_entry, array( 'status' => 'sent' ) ) );

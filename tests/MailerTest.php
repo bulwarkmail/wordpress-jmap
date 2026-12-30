@@ -110,4 +110,37 @@ return array(
 			@unlink( $tmp );
 		}
 	},
+
+	'refused_submission_is_removed_from_sent_even_when_keep_sent_is_enabled' => function () {
+		$server = new Test_JMAP_Server();
+		$server->mailboxes = array( 'sent' => 'mb-sent', 'inbox' => 'mb-inbox' );
+		$server->fail_submission = function ( $args, $call_id ) {
+			return array(
+				array(
+					'EmailSubmission/set',
+					array(
+						'notCreated' => array(
+							'sub-1' => array(
+								'type'        => 'invalidRecipients',
+								'description' => 'Recipient rejected',
+							),
+						),
+					),
+					$call_id,
+				),
+			);
+		};
+		$server->install();
+		new Bulwark_JMAP_Mailer( make_default_options( array( 'keep_sent' => 1 ) ) );
+
+		assert_false( wp_mail( 'customer@example.org', 'Refused with keep_sent', 'Body' ) );
+		assert_same( array(), $server->emails, 'refused email must be removed from Sent even when keep_sent is enabled' );
+
+		$server->fail_submission = null;
+		assert_true( wp_mail( 'customer@example.org', 'Accepted with keep_sent', 'Body' ) );
+		assert_same( 1, count( $server->emails ), 'accepted email should remain in Sent when keep_sent is enabled' );
+		$sent = reset( $server->emails );
+		assert_true( empty( $sent['keywords']['$draft'] ), 'sent copy should not keep $draft' );
+		assert_true( ! empty( $sent['keywords']['$seen'] ), 'sent copy should keep $seen' );
+	},
 );
