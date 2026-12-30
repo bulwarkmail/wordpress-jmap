@@ -300,9 +300,10 @@ class Bulwark_JMAP_Mailer {
 			$email_object['replyTo'] = $reply_to_addresses;
 		}
 		if ( ! empty( $parsed['sender'] ) ) {
+			// Like From: only an address of the account.
 			$sender_invalid   = 0;
 			$sender_addresses = $this->valid_addresses( $parsed['sender'], $sender_invalid, $charset );
-			if ( ! empty( $sender_addresses ) ) {
+			if ( 1 === count( $sender_addresses ) && Bulwark_JMAP_Client::find_identity( $identities, $sender_addresses[0]['email'] ) ) {
 				$email_object['sender'] = $sender_addresses;
 			}
 		}
@@ -438,8 +439,9 @@ class Bulwark_JMAP_Mailer {
 			&& 'EmailSubmission/set' === $submission_responses[0][0]
 			&& '' !== (string) $submission_responses[0][1]['created']['sub-1']['id'];
 
-		if ( ! $submission_created ) {
-			// Nothing was sent, so no unsent copy should remain in Sent.
+		if ( ! $submission_created && ( ! $keep_sent || ! is_wp_error( $submission_responses ) ) ) {
+			// Nothing was sent, so no unsent copy should remain in Sent. Without an
+			// answer it may have gone out: a copy that should be kept stays then.
 			$client->request( array(
 				array( 'Email/set', array( 'accountId' => $account_id, 'destroy' => array( $email_id ) ), '0' ),
 			) );
@@ -606,13 +608,12 @@ class Bulwark_JMAP_Mailer {
 				if ( ! is_string( $header ) ) {
 					continue;
 				}
-				$unfolded = preg_replace( "/\n[ \t]+/", ' ', str_replace( array( "\r\n", "\r" ), "\n", $header ) );
-				foreach ( explode( "\n", $unfolded ) as $line ) {
-					if ( ! empty( $raw_lines ) && preg_match( '/^[ \t]+/', $line ) ) {
-						$raw_lines[ count( $raw_lines ) - 1 ] .= ' ' . trim( $line );
-					} else {
-						$raw_lines[] = $line;
-					}
+				// One entry is one header, as in wp_mail(): a line break in a name or
+				// address from a form must not start another one.
+				if ( ! empty( $raw_lines ) && preg_match( '/^[ \t]+/', $header ) ) {
+					$raw_lines[ count( $raw_lines ) - 1 ] .= ' ' . $this->one_line( $header );
+				} else {
+					$raw_lines[] = $this->one_line( $header );
 				}
 			}
 		}
@@ -623,7 +624,6 @@ class Bulwark_JMAP_Mailer {
 			'date',
 			'mime-version',
 			'x-mailer',
-			'content-transfer-encoding',
 		);
 
 		foreach ( $raw_lines as $header ) {
@@ -681,7 +681,8 @@ class Bulwark_JMAP_Mailer {
 					}
 					break;
 				default:
-					if ( in_array( $name, $reserved_headers, true ) ) {
+					// Content-* belongs to a body part. On the mail itself the server refuses it (RFC 8621, 4.1.3).
+					if ( in_array( $name, $reserved_headers, true ) || 0 === strpos( $name, 'content-' ) ) {
 						break;
 					}
 					if ( ! preg_match( '/^[!#$%&\'*+\-.^_`|~0-9A-Za-z]+$/', $raw_name ) ) {
@@ -805,6 +806,11 @@ class Bulwark_JMAP_Mailer {
 			$current .= $ch;
 		}
 
+		// A quote or bracket nobody closed would swallow the addresses behind it.
+		if ( $in_quotes || $angle_depth > 0 || $paren_depth > 0 ) {
+			return array_values( array_filter( array_map( 'trim', explode( ',', $value ) ), 'strlen' ) );
+		}
+
 		$trimmed = trim( $current );
 		if ( '' !== $trimmed ) {
 			$items[] = $trimmed;
@@ -874,6 +880,13 @@ class Bulwark_JMAP_Mailer {
 
 		if ( '' === $addr ) {
 			return null;
+		}
+
+		// A name with an odd quote in it.
+		if ( preg_match( '/^(.*)<([^<>]+)>[^<>]*$/s', $addr, $matches ) ) {
+			$name = $this->one_line( trim( $matches[1], " \"\t" ) );
+			$email = trim( $matches[2] );
+			return '' === $name ? array( 'email' => $email ) : array( 'name' => $name, 'email' => $email );
 		}
 
 		return array( 'email' => $addr );

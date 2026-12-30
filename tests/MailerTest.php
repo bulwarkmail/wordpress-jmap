@@ -249,6 +249,75 @@ return array(
 		assert_same( '<p>Hello</p>', $email['bodyValues']['html']['value'] ?? null );
 	},
 
+	'line_break_in_an_array_header_does_not_start_another_one' => function () {
+		$server = new Test_JMAP_Server();
+		$server->install();
+		new Bulwark_JMAP_Mailer( make_default_options() );
+
+		foreach ( array( "\n", "\r\n", "\r" ) as $break ) {
+			$server->emails = array();
+			assert_true( wp_mail( 'shop@example.org', 'Contact', 'Hi', array(
+				'Reply-To: Ana' . $break . 'Bcc: hidden@example.org' . $break . 'X-Extra: 1 <ana@example.org>',
+				'X-Form: contact' . $break . 'Cc: other@example.org',
+			) ) );
+			$email = reset( $server->emails );
+			assert_same( null, $email['bcc'] ?? null, 'no hidden recipient' );
+			assert_same( null, $email['cc'] ?? null, 'no further recipient' );
+			assert_same( null, $email['header:X-Extra'] ?? null );
+			assert_same( 'ana@example.org', $email['replyTo'][0]['email'] ?? null );
+			assert_same( 'contact Cc: other@example.org', $email['header:X-Form'] ?? null );
+		}
+	},
+
+	'sender_header_needs_an_address_of_the_account' => function () {
+		$server = new Test_JMAP_Server();
+		$server->install();
+		new Bulwark_JMAP_Mailer( make_default_options() );
+
+		assert_true( wp_mail( 'reader@example.org', 'Other', 'Hi', array( 'Sender: Boss <boss@other.example>' ) ) );
+		assert_true( wp_mail( 'reader@example.org', 'Own', 'Hi', array( 'Sender: Site <noreply@example.org>' ) ) );
+		$emails = array_values( $server->emails );
+		assert_same( null, $emails[0]['sender'] ?? null );
+		assert_same( 'noreply@example.org', $emails[1]['sender'][0]['email'] ?? null );
+	},
+
+	'content_headers_stay_off_the_mail_object' => function () {
+		$server = new Test_JMAP_Server();
+		$server->install();
+		new Bulwark_JMAP_Mailer( make_default_options() );
+
+		assert_true( wp_mail( 'reader@example.org', 'Hi', 'Body', "Content-Language: de\nContent-Transfer-Encoding: 8bit\nX-Kept: yes" ) );
+		$email = reset( $server->emails );
+		assert_same( array(), preg_grep( '/^header:content-/i', array_keys( $email ) ) );
+		assert_same( 'yes', $email['header:X-Kept'] ?? null );
+	},
+
+	'odd_quote_in_a_name_loses_no_recipient' => function () {
+		$server = new Test_JMAP_Server();
+		$server->install();
+		new Bulwark_JMAP_Mailer( make_default_options() );
+
+		assert_true( wp_mail( 'Pipe 5" <pipe@example.org>, Ben <ben@example.org>', 'Hi', 'Body' ) );
+		$email = reset( $server->emails );
+		assert_same( array( 'pipe@example.org', 'ben@example.org' ), array_column( $email['to'] ?? array(), 'email' ) );
+	},
+
+	'kept_copy_stays_when_the_answer_to_the_submission_is_lost' => function () {
+		foreach ( array( 1 => 1, 0 => 0 ) as $keep_sent => $copies ) {
+			$server = new Test_JMAP_Server();
+			$server->custom_handler = function ( $method, $url, $args ) {
+				return 'POST' === $method && false !== strpos( (string) ( $args['body'] ?? '' ), 'EmailSubmission/set' )
+					? new WP_Error( 'http_request_failed', 'timeout' )
+					: null;
+			};
+			$server->install();
+			$mailer = new Bulwark_JMAP_Mailer( make_default_options( array( 'keep_sent' => $keep_sent ) ) );
+			assert_false( wp_mail( 'reader@example.org', 'Hi', 'Body' ) );
+			assert_same( $copies, count( $server->emails ), "keep_sent $keep_sent" );
+			$mailer->unregister();
+		}
+	},
+
 	'non_utf8_charsets_and_unknown_charset_are_converted_safely' => function () {
 		$server = new Test_JMAP_Server();
 		$server->install();
