@@ -14,11 +14,36 @@ class Bulwark_JMAP_Mailer {
 
 	const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
+	private static $active_instance = null;
+
 	private $options;
 
 	public function __construct( $options ) {
-		$this->options = $options;
+		$this->options         = $options;
+		self::$active_instance = $this;
 		add_filter( 'pre_wp_mail', array( $this, 'send_via_jmap' ), 10, 2 );
+	}
+
+	/**
+	 * Check whether a Bulwark JMAP Mailer instance is currently hooked into pre_wp_mail.
+	 *
+	 * @return bool
+	 */
+	public static function is_registered() {
+		return null !== self::$active_instance
+			&& false !== has_filter( 'pre_wp_mail', array( self::$active_instance, 'send_via_jmap' ) );
+	}
+
+	/**
+	 * Unhook this mailer instance from pre_wp_mail.
+	 *
+	 * @return void
+	 */
+	public function unregister() {
+		remove_filter( 'pre_wp_mail', array( $this, 'send_via_jmap' ), 10 );
+		if ( self::$active_instance === $this ) {
+			self::$active_instance = null;
+		}
 	}
 
 	/**

@@ -497,8 +497,9 @@ class Bulwark_JMAP_Admin_Settings {
 			}
 
 			// Ensure JMAP mailer is active for the test send, even if routing is disabled.
-			if ( ! has_filter( 'pre_wp_mail' ) ) {
-				new Bulwark_JMAP_Mailer( $options );
+			$temporary_mailer = null;
+			if ( ! Bulwark_JMAP_Mailer::is_registered() ) {
+				$temporary_mailer = new Bulwark_JMAP_Mailer( $options );
 			}
 
 			$mail_error = null;
@@ -507,12 +508,18 @@ class Bulwark_JMAP_Admin_Settings {
 			};
 
 			add_action( 'wp_mail_failed', $error_handler, 10, 1 );
-			$sent = wp_mail(
-				$to,
-				__( 'Bulwark JMAP Mail - Test Email', 'bulwark-jmap-mail' ),
-				__( 'This is a test email sent via Bulwark JMAP Mail plugin. If you received this, your JMAP configuration is working correctly.', 'bulwark-jmap-mail' )
-			);
-			remove_action( 'wp_mail_failed', $error_handler, 10 );
+			try {
+				$sent = wp_mail(
+					$to,
+					__( 'Bulwark JMAP Mail - Test Email', 'bulwark-jmap-mail' ),
+					__( 'This is a test email sent via Bulwark JMAP Mail plugin. If you received this, your JMAP configuration is working correctly.', 'bulwark-jmap-mail' )
+				);
+			} finally {
+				remove_action( 'wp_mail_failed', $error_handler, 10 );
+				if ( null !== $temporary_mailer ) {
+					$temporary_mailer->unregister();
+				}
+			}
 
 			if ( $sent ) {
 				wp_send_json_success( array(
